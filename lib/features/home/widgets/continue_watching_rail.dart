@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/models.dart';
+import '../../../core/progress_overlay.dart';
 import '../../../shared/widgets/tv_focusable.dart';
 import '../../../state/core_providers.dart';
 import '../../../state/show_summary_providers.dart';
@@ -185,7 +186,7 @@ class _ContinueCard extends ConsumerWidget {
             ),
             if (entry.episodeLabel != null)
               Text(
-                entry.episodeLabel!,
+                displayEpisodeLabel(entry.episodeLabel!),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall

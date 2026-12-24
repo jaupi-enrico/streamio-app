@@ -265,11 +265,12 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
   List<FollowSummary> _results = const [];
   bool _loading = false;
   bool _searched = false;
+  bool _followers = false;
 
   @override
   void initState() {
     super.initState();
-    _loadFollowing();
+    _loadList();
   }
 
   @override
@@ -279,20 +280,47 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
     super.dispose();
   }
 
-  Future<void> _loadFollowing() async {
+  /// Every page of one follow list; the server caps a page at 100.
+  Future<List<FollowSummary>> _all(
+      Future<List<FollowSummary>> Function(int offset) page) async {
+    final all = <FollowSummary>[];
+    for (var offset = 0;; offset += 100) {
+      final rows = await page(offset);
+      all.addAll(rows);
+      if (rows.length < 100) return all;
+    }
+  }
+
+  Future<void> _loadList() async {
+    final showFollowers = _followers;
     setState(() => _loading = true);
     try {
       final user = await ref.read(accountApiProvider).me();
-      final following = await ref.read(socialApiProvider).following(user.id);
-      if (mounted) {
+      final api = ref.read(socialApiProvider);
+      final following = await _all(
+          (offset) => api.following(user.id, limit: 100, offset: offset));
+      var results = [for (final u in following) u.withFollowing(true)];
+      if (showFollowers) {
+        final ids = {for (final u in following) u.id};
+        final followers = await _all(
+            (offset) => api.followers(user.id, limit: 100, offset: offset));
+        results = [
+          for (final u in followers) u.withFollowing(ids.contains(u.id)),
+        ];
+      }
+      // The toggle may have moved on while this was loading.
+      if (mounted && showFollowers == _followers) {
         setState(() {
-          _results = following;
+          _results = results;
           _loading = false;
           _searched = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (err) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showToast(context, ErrorState.messageFor(err), isError: true);
+      }
     }
   }
 
@@ -300,7 +328,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
     _debounce?.cancel();
     final query = value.trim();
     if (query.isEmpty) {
-      _loadFollowing();
+      _loadList();
       return;
     }
     _debounce = Timer(const Duration(milliseconds: 350), () => _run(query));
@@ -340,7 +368,7 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
     if (_searched) {
       await _run(_search.text.trim());
     } else {
-      await _loadFollowing();
+      await _loadList();
     }
   }
 
@@ -361,6 +389,21 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
             ),
           ),
         ),
+        if (_search.text.trim().isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Following')),
+                ButtonSegment(value: true, label: Text('Followers')),
+              ],
+              selected: {_followers},
+              onSelectionChanged: (value) {
+                _followers = value.first;
+                _loadList();
+              },
+            ),
+          ),
         Expanded(
           child: _loading
               ? const LoadingState()
@@ -368,7 +411,9 @@ class _PeopleTabState extends ConsumerState<_PeopleTab> {
                   ? EmptyState(
                       message: _searched
                           ? 'Nobody matched that search.'
-                          : 'You\'re not following anyone yet.',
+                          : _followers
+                              ? 'Nobody follows you yet.'
+                              : 'You\'re not following anyone yet.',
                       icon: Icons.people_outline,
                     )
                   : ListView.separated(

@@ -4,6 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/models.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../state/api_providers.dart';
+import 'activity_sections.dart';
+import 'client_version_section.dart';
+import 'server_update_section.dart';
+import 'providers_section.dart';
+import 'section_header.dart';
+import 'signups_section.dart';
 
 final _hostingPointsProvider =
     FutureProvider.autoDispose<List<HostingPoint>>((ref) async {
@@ -12,15 +18,6 @@ final _hostingPointsProvider =
 
 final _syncSettingsProvider = FutureProvider.autoDispose<SyncSettings>((ref) async {
   return ref.watch(settingsApiProvider).syncSettings();
-});
-
-final _powerSettingsProvider =
-    FutureProvider.autoDispose<PowerSettings>((ref) async {
-  return ref.watch(settingsApiProvider).powerSettings();
-});
-
-final _powerStatusProvider = FutureProvider.autoDispose<PowerStatus>((ref) async {
-  return ref.watch(settingsApiProvider).powerStatus();
 });
 
 /// Server administration — the `panel-admin` half of `account.html`.
@@ -40,54 +37,35 @@ class AdminScreen extends ConsumerWidget {
           ref
             ..invalidate(_hostingPointsProvider)
             ..invalidate(_syncSettingsProvider)
-            ..invalidate(_powerSettingsProvider)
-            ..invalidate(_powerStatusProvider);
+            ..invalidate(signupsProvider)
+            ..invalidate(adminProvidersProvider)
+            ..invalidate(healthProvider)
+            ..invalidate(serverUpdateProvider)
+            ..invalidate(updateHistoryProvider)
+            ..invalidate(clientVersionProvider)
+            ..invalidate(auditProvider);
           await ref.read(_hostingPointsProvider.future);
         },
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: const [
+            ServerUpdateSection(),
+            Divider(height: 32),
+            ClientVersionSection(),
+            Divider(height: 32),
             _HostingPointsSection(),
             Divider(height: 32),
             _SyncSection(),
             Divider(height: 32),
-            _PowerSection(),
+            SignupsSection(),
+            Divider(height: 32),
+            ProvidersAdminSection(),
+            Divider(height: 32),
+            HealthSection(),
+            Divider(height: 32),
+            AuditSection(),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title, {this.subtitle, this.trailing});
-
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                if (subtitle != null)
-                  Text(subtitle!,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: Theme.of(context).hintColor)),
-              ],
-            ),
-          ),
-          if (trailing != null) trailing!,
-        ],
       ),
     );
   }
@@ -133,7 +111,7 @@ class _HostingPointsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionHeader(
+        AdminSectionHeader(
           'Hosting points',
           subtitle: 'Peer Streamio servers this one syncs user libraries with.',
           trailing: IconButton(
@@ -226,7 +204,7 @@ class _SyncSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeader(
+        const AdminSectionHeader(
           'Library sync',
           subtitle:
               'Pull watchlists, ratings and history from enabled peers. Matching is by '
@@ -267,164 +245,6 @@ class _SyncSection extends ConsumerWidget {
                     await save(settings.copyWith(intervalMinutes: minutes));
                   }
                 },
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PowerSection extends ConsumerWidget {
-  const _PowerSection();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settingsAsync = ref.watch(_powerSettingsProvider);
-    final statusAsync = ref.watch(_powerStatusProvider);
-
-    Future<void> save(PowerSettings settings) async {
-      final ok = await runGuarded(
-        context,
-        () => ref.read(settingsApiProvider).updatePowerSettings(settings),
-        successMessage: 'Power settings saved',
-      );
-      if (ok) ref.invalidate(_powerSettingsProvider);
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _SectionHeader(
-          'Power',
-          subtitle:
-              'Idle-shutdown policy. The server runs in Docker and can\'t power off its '
-              'own host — the host-side power-controller polls this and does it.',
-        ),
-        settingsAsync.when(
-          loading: () => const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
-          ),
-          error: (error, _) => Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: ErrorState(
-              error: error,
-              scrollable: false,
-              onRetry: () => ref.invalidate(_powerSettingsProvider),
-            ),
-          ),
-          data: (settings) => Column(
-            children: [
-              SwitchListTile(
-                value: settings.enabled,
-                onChanged: (enabled) => save(settings.copyWith(enabled: enabled)),
-                title: const Text('Idle shutdown'),
-              ),
-              ListTile(
-                title: const Text('Idle threshold'),
-                subtitle: Text('${settings.idleMinutes} minutes'),
-                trailing: const Icon(Icons.edit_outlined),
-                onTap: () async {
-                  final minutes = await _promptForNumber(
-                    context,
-                    title: 'Idle threshold',
-                    label: 'Minutes',
-                    initial: settings.idleMinutes,
-                  );
-                  if (minutes != null) {
-                    await save(settings.copyWith(idleMinutes: minutes));
-                  }
-                },
-              ),
-              ListTile(
-                title: const Text('Minimum uptime'),
-                subtitle: Text('${settings.minUptimeMinutes} minutes'),
-                trailing: const Icon(Icons.edit_outlined),
-                onTap: () async {
-                  final minutes = await _promptForNumber(
-                    context,
-                    title: 'Minimum uptime',
-                    label: 'Minutes',
-                    initial: settings.minUptimeMinutes,
-                  );
-                  if (minutes != null) {
-                    await save(settings.copyWith(minUptimeMinutes: minutes));
-                  }
-                },
-              ),
-              ListTile(
-                title: const Text('Current status'),
-                subtitle: Text(statusAsync.maybeWhen(
-                  data: (status) => status.shouldShutdown
-                      ? 'Shutdown pending${status.reason != null ? ' — ${status.reason}' : ''}'
-                      : 'Running',
-                  orElse: () => '…',
-                )),
-                trailing: IconButton(
-                  icon: const Icon(Icons.refresh),
-                  onPressed: () => ref.invalidate(_powerStatusProvider),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final confirmed = await showDialog<bool>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('Shut down the server host?'),
-                              content: const Text(
-                                  'The power-controller will power off the machine on its '
-                                  'next poll. You will lose access until it is turned back '
-                                  'on physically.'),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.of(context).pop(false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.of(context).pop(true),
-                                  child: const Text('Shut down'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirmed != true || !context.mounted) return;
-                          final ok = await runGuarded(
-                            context,
-                            () => ref
-                                .read(settingsApiProvider)
-                                .requestShutdown(reason: 'Requested from the app'),
-                            successMessage: 'Shutdown requested',
-                          );
-                          if (ok) ref.invalidate(_powerStatusProvider);
-                        },
-                        icon: const Icon(Icons.power_settings_new),
-                        label: const Text('Shut down'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final ok = await runGuarded(
-                            context,
-                            () => ref.read(settingsApiProvider).cancelShutdown(),
-                            successMessage: 'Shutdown cancelled',
-                          );
-                          if (ok) ref.invalidate(_powerStatusProvider);
-                        },
-                        icon: const Icon(Icons.cancel_outlined),
-                        label: const Text('Cancel'),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ],
           ),

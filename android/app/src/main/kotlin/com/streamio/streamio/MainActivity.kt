@@ -1,10 +1,14 @@
 package com.streamio.streamio
 
+import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -27,6 +31,19 @@ class MainActivity : FlutterActivity() {
         val current: MainActivity? get() = currentRef?.get()
 
         val isAttached: Boolean get() = current != null
+    }
+
+    private var pipChannel: MethodChannel? = null
+
+    private fun supportsPip(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    override fun onPictureInPictureModeChanged(active: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(active, newConfig)
+        // Dismissing the window stops the Activity first; expanding it doesn't.
+        val closed = !active && lifecycle.currentState == Lifecycle.State.CREATED
+        pipChannel?.invokeMethod("changed", mapOf("active" to active, "closed" to closed))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +75,23 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "streamio/pip")
+        pipChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isSupported" -> result.success(supportsPip())
+                "enter" -> {
+                    if (supportsPip() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        enterPictureInPictureMode(
+                            PictureInPictureParams.Builder()
+                                .setAspectRatio(Rational(16, 9))
+                                .build()
+                        )
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     /**

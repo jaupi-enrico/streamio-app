@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/preferences.dart';
+
 /// Dark streaming-app theme: Bebas Neue for display/headline text (poster
 /// titles, hero headlines), DM Sans for body copy -- matches the original
 /// web app's font pairing intent.
@@ -11,7 +13,63 @@ class AppTheme {
   static const _surface = Color(0xFF161B26);
   static const _accent = Color(0xFFE8A33D);
 
-  static ThemeData get dark {
+  static ThemeData get dark => forPreferences(const Preferences());
+
+  /// The theme with the account's accessibility settings applied.
+  static ThemeData forPreferences(Preferences prefs) {
+    var theme = _base;
+    if (prefs.readableFont) {
+      const family = 'Atkinson Hyperlegible';
+      theme = theme.copyWith(
+        textTheme: theme.textTheme.apply(fontFamily: family),
+        primaryTextTheme: theme.primaryTextTheme.apply(fontFamily: family),
+      );
+    }
+    if (prefs.highContrast) {
+      final border = BorderSide(color: Colors.white.withValues(alpha: 0.45));
+      theme = theme.copyWith(
+        scaffoldBackgroundColor: Colors.black,
+        colorScheme: theme.colorScheme.copyWith(
+          surface: Colors.black,
+          onSurface: Colors.white,
+          onSurfaceVariant: const Color(0xFFE8E8E8),
+          outline: Colors.white.withValues(alpha: 0.75),
+          outlineVariant: Colors.white.withValues(alpha: 0.45),
+        ),
+        textTheme: theme.textTheme
+            .apply(bodyColor: Colors.white, displayColor: Colors.white),
+        appBarTheme: theme.appBarTheme.copyWith(backgroundColor: Colors.black),
+        dividerTheme: DividerThemeData(color: border.color),
+        cardTheme: CardThemeData(
+          color: const Color(0xFF111111),
+          shape: RoundedRectangleBorder(
+              side: border, borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    }
+    if (prefs.underlineLinks) {
+      theme = theme.copyWith(
+        textButtonTheme: TextButtonThemeData(
+          style: _focusableButtonStyle().copyWith(
+            textStyle: WidgetStatePropertyAll(theme.textTheme.labelLarge
+                ?.copyWith(decoration: TextDecoration.underline)),
+          ),
+        ),
+      );
+    }
+    if (prefs.reduceMotion) {
+      theme = theme.copyWith(
+        pageTransitionsTheme: PageTransitionsTheme(builders: {
+          for (final platform in TargetPlatform.values)
+            platform: const _NoTransition(),
+        }),
+        splashFactory: NoSplash.splashFactory,
+      );
+    }
+    return theme;
+  }
+
+  static ThemeData get _base {
     final base = ThemeData(
       brightness: Brightness.dark,
       scaffoldBackgroundColor: _background,
@@ -19,6 +77,10 @@ class AppTheme {
         surface: _surface,
         primary: _accent,
         secondary: _accent,
+        // Left unset, both fall back to plain white, so every divider and
+        // chip border was drawn at full strength.
+        outline: Color(0x66FFFFFF),
+        outlineVariant: Color(0x1FFFFFFF),
       ),
       useMaterial3: true,
     );
@@ -46,10 +108,24 @@ class AppTheme {
       appBarTheme: const AppBarTheme(
         backgroundColor: _background,
         elevation: 0,
+        // Without these a scrolled-under bar takes an accent tint.
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         centerTitle: false,
       ),
-      navigationBarTheme: const NavigationBarThemeData(
+      navigationBarTheme: NavigationBarThemeData(
         backgroundColor: _surface,
+        // Five destinations on a phone: tight enough that "Downloads" doesn't
+        // break onto a second line.
+        labelTextStyle: WidgetStatePropertyAll(
+          bodyFont.labelMedium?.copyWith(fontSize: 11, letterSpacing: 0),
+        ),
+      ),
+
+      // Unset, a hint is drawn as brightly as typed text, and an example such
+      // as a room code reads as a field that is already filled in.
+      inputDecorationTheme: const InputDecorationTheme(
+        hintStyle: TextStyle(color: Color(0x80FFFFFF)),
       ),
 
       // ── Progress bars need a track that isn't the fill ───────
@@ -98,6 +174,10 @@ class AppTheme {
       focusColor: _accent.withValues(alpha: 0.32),
       chipTheme: ChipThemeData(
         selectedColor: _accent.withValues(alpha: 0.28),
+        checkmarkColor: Colors.white,
+        // A selected chip's default label is near-black, unreadable on the
+        // dimmed accent.
+        labelStyle: bodyFont.labelLarge?.copyWith(color: Colors.white),
       ),
       textButtonTheme: TextButtonThemeData(style: _focusableButtonStyle()),
       filledButtonTheme: FilledButtonThemeData(style: _focusableButtonStyle()),
@@ -121,4 +201,17 @@ class AppTheme {
           return null;
         }),
       );
+}
+
+class _NoTransition extends PageTransitionsBuilder {
+  const _NoTransition();
+
+  @override
+  Widget buildTransitions<T>(
+          PageRoute<T> route,
+          BuildContext context,
+          Animation<double> animation,
+          Animation<double> secondaryAnimation,
+          Widget child) =>
+      child;
 }

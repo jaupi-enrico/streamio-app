@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/models.dart';
+import '../../core/progress_overlay.dart';
 import '../../state/api_providers.dart';
 import '../../state/auth_providers.dart';
 
@@ -39,11 +40,13 @@ final flatEpisodesProvider =
     });
 
   final api = ref.watch(contentApiProvider);
+  // A title served from a backup lists its seasons under the backup's ids.
+  final provider = show.servedFrom?.provider ?? args.provider;
   final allEpisodes = <Episode>[];
   for (final season in sortedSeasons) {
     final episodes = season.episodes.isNotEmpty
         ? season.episodes
-        : await api.episodes(season.id, provider: args.provider);
+        : await api.episodes(season.id, provider: provider);
     final sorted = List<Episode>.of(episodes)..sort((a, b) => a.number.compareTo(b.number));
     for (final episode in sorted) {
       episode.season = season;
@@ -90,15 +93,61 @@ final myRatingProvider =
   return ref.watch(accountApiProvider).rating(args.provider, args.showId);
 });
 
-/// Resume position for a specific episode (or the movie itself), used to show
-/// a progress bar on the episode list and to pass `t=` into the player.
-final episodeProgressProvider = FutureProvider.autoDispose
-    .family<HistoryEntry?, ({String provider, String showId, String? episodeId})>(
-        (ref, args) async {
+/// The other side of a backup pair for a title: where it was saved when it is
+/// being served from a backup, otherwise whatever the server has paired it
+/// with. Null for almost every title.
+Future<ShowRef?> _counterpartOf(Ref ref, ShowRef saved, Show? show) async {
+  if (show?.servedFrom != null) return saved;
+  return ref
+      .watch(accountApiProvider)
+      .counterpart(saved.provider, saved.showId);
+}
+
+/// Every episode's progress for one show, keyed by the ids it is *played*
+/// under, with the other side of a backup pair laid over it.
+final showProgressProvider = FutureProvider.autoDispose
+    .family<Map<String, HistoryEntry>, ShowRef>((ref, args) async {
+  if (!ref.watch(isSignedInProvider)) return const {};
+  final api = ref.watch(accountApiProvider);
+  final show = await ref.watch(showDetailsProvider(args).future);
+  final served = show?.servedFrom;
+  final play = served == null
+      ? args
+      : (provider: served.provider, showId: served.showId);
+
+  final own = {
+    for (final row in await api.showProgress(play.provider, play.showId))
+      if (row.episodeId != null) row.episodeId!: row,
+  };
+  final other = await _counterpartOf(ref, args, show);
+  if (other == null) return own;
+
+  final rows = await api.showProgress(other.provider, other.showId);
+  if (rows.isEmpty) return own;
+  final episodes = await ref.watch(flatEpisodesProvider(play).future);
+  return overlayProgress(own, rows, [
+    for (final e in episodes)
+      (id: e.id, season: e.season?.number, episode: e.number),
+  ]);
+});
+
+/// A movie's resume point: the newer of the two sides of a backup pair.
+final movieProgressProvider = FutureProvider.autoDispose
+    .family<HistoryEntry?, ShowRef>((ref, args) async {
   if (!ref.watch(isSignedInProvider)) return null;
-  return ref.watch(accountApiProvider).progress(
-        provider: args.provider,
-        showId: args.showId,
-        episodeId: args.episodeId,
-      );
+  final api = ref.watch(accountApiProvider);
+  final show = await ref.watch(showDetailsProvider(args).future);
+  final served = show?.servedFrom;
+
+  final own = await api.progress(
+      provider: served?.provider ?? args.provider,
+      showId: served?.showId ?? args.showId);
+  final other = await _counterpartOf(ref, args, show);
+  if (other == null) return own;
+
+  final theirs =
+      await api.progress(provider: other.provider, showId: other.showId);
+  if (theirs == null) return own;
+  if (own == null) return theirs;
+  return isNewer(theirs.watchedAt, own.watchedAt) ? theirs : own;
 });

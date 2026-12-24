@@ -118,19 +118,29 @@ class _StatsBody extends StatelessWidget {
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) {
-            // Fixed-width cards in a Wrap rather than a shrink-wrapped
-            // GridView: no intrinsic-height pass, and it adapts from a phone
-            // to a ten-foot layout without a breakpoint table.
+            // Rows rather than a Wrap so that a card with a hint doesn't
+            // stand taller than its neighbours. The column count follows the
+            // width, from a phone to a ten-foot layout.
             const spacing = 10.0;
             final columns = (constraints.maxWidth ~/ 180).clamp(2, 6);
-            final width =
-                (constraints.maxWidth - spacing * (columns - 1)) / columns;
-            return Wrap(
+            return Column(
               spacing: spacing,
-              runSpacing: spacing,
               children: [
-                for (final card in cards)
-                  SizedBox(width: width, child: _StatCard(stat: card)),
+                for (var start = 0; start < cards.length; start += columns)
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: spacing,
+                      children: [
+                        for (var i = start; i < start + columns; i++)
+                          Expanded(
+                            child: i < cards.length
+                                ? _StatCard(stat: cards[i])
+                                : const SizedBox.shrink(),
+                          ),
+                      ],
+                    ),
+                  ),
               ],
             );
           },
@@ -261,7 +271,7 @@ class _StatCard extends StatelessWidget {
             Text(stat.hint!,
                 style: theme.textTheme.labelSmall
                     ?.copyWith(color: theme.hintColor),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis),
           ],
         ],

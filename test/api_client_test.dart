@@ -139,6 +139,32 @@ void main() {
     );
   }
 
+  test('a multipart upload is replayed whole after a refresh', () async {
+    var uploads = 0;
+    final adapter = _ScriptedAdapter((options) {
+      if (options.path.contains('/auth/refresh')) {
+        return _json(
+            '{"access_token":"access-2","refresh_token":"refresh-2"}', 200);
+      }
+      uploads++;
+      return uploads == 1 ? _json('{}', 401) : _json('{"ok":true}', 200);
+    });
+    final client = buildClient(adapter: adapter, tokens: {
+      'streamio.access_token':
+          _jwt(DateTime.now().add(const Duration(hours: 1))),
+      'streamio.refresh_token': 'refresh-1',
+    });
+
+    // A FormData can only be sent once, so a second attempt needs a copy.
+    final body = FormData.fromMap(
+        {'apk': MultipartFile.fromBytes([1, 2, 3], filename: 'a.apk')});
+    final json = await client.post<Map<String, dynamic>>('/upload',
+        body: body, authenticated: true);
+
+    expect(json['ok'], isTrue);
+    expect(uploads, 2);
+  });
+
   group('authenticated requests', () {
     test('attach the bearer token and the app client header', () async {
       final adapter = _ScriptedAdapter((_) => _json('{"ok":true}', 200));

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/paged_response.dart';
 import '../../core/models/models.dart';
 import '../../state/api_providers.dart';
+import 'library_filters.dart';
 
 /// One account listing, accumulated a page at a time.
 ///
@@ -63,6 +64,10 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
 
   int _offset = 0;
 
+  /// Bumped by every restart, so a page asked for under the old filter can't
+  /// land on top of the new listing.
+  int _generation = 0;
+
   Future<PagedResponse<T>> fetchPage({required int limit, required int offset});
 
   /// The pre-paging way to fetch this listing, for a server that turns out not
@@ -87,14 +92,17 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
     // to be reset by hand or the new first page is fetched from the old one's
     // position.
     _offset = 0;
+    _generation++;
     _loadFirst();
     return PagedList<T>();
   }
 
   Future<void> _loadFirst() async {
+    final generation = _generation;
+    bool stale() => !ref.mounted || generation != _generation;
     try {
       final page = await fetchPage(limit: pageSize, offset: 0);
-      if (!ref.mounted) return;
+      if (stale()) return;
 
       // An unpaged server may have truncated us to one page — take the whole
       // listing the old way rather than silently showing less than the
@@ -102,7 +110,7 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
       var items = page.items;
       if (!page.paged && items.length >= pageSize) {
         final all = await fetchAllLegacy();
-        if (!ref.mounted) return;
+        if (stale()) return;
         if (all != null) items = all;
       }
 
@@ -114,13 +122,14 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
         exhausted: _isExhausted(page),
       );
     } catch (err) {
-      if (!ref.mounted) return;
+      if (stale()) return;
       state = PagedList<T>(loading: false, error: err);
     }
   }
 
   Future<void> refresh() {
     _offset = 0;
+    _generation++;
     state = PagedList<T>();
     return _loadFirst();
   }
@@ -129,9 +138,10 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
     if (state.loading || state.loadingMore || state.exhausted) return;
 
     state = state.copyWith(loadingMore: true);
+    final generation = _generation;
     try {
       final page = await fetchPage(limit: pageSize, offset: _offset);
-      if (!ref.mounted) return;
+      if (!ref.mounted || generation != _generation) return;
 
       // Advance by the rows the server *read*, not by the rows that arrived.
       // The 18+ gate drops entries after the query, so the list can be
@@ -147,7 +157,7 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
         total: page.total ?? state.total,
       );
     } catch (_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || generation != _generation) return;
       // Same rule as the catalog browse: a failed later page leaves what's on
       // screen alone, and the next scroll (or a Load more press) retries.
       state = state.copyWith(loadingMore: false);
@@ -174,6 +184,13 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
     );
   }
 
+  /// Rewrites rows the server just changed, in place.
+  void updateWhere(bool Function(T entry) test, T Function(T entry) change) {
+    state = state.copyWith(items: [
+      for (final entry in state.items) test(entry) ? change(entry) : entry,
+    ]);
+  }
+
   /// Empties the list without a round trip — for "clear history", where the
   /// server just deleted everything.
   void clear() {
@@ -183,33 +200,88 @@ abstract class PagedListNotifier<T> extends Notifier<PagedList<T>> {
 
 class _WatchlistNotifier extends PagedListNotifier<LibraryEntry> {
   @override
+  PagedList<LibraryEntry> build() {
+    // Only what the server filters on restarts the listing; the rating is
+    // tested on the rows.
+    ref.watch(watchlistFilterProvider.select((f) => (f.search, f.provider)));
+    return super.build();
+  }
+
+  @override
   Future<PagedResponse<LibraryEntry>> fetchPage({
     required int limit,
     required int offset,
-  }) =>
-      ref.read(accountApiProvider).watchlistPage(limit: limit, offset: offset);
+  }) {
+    final filter = ref.read(watchlistFilterProvider);
+    final api = ref.read(accountApiProvider);
+    return filter.search.isEmpty && filter.provider == null
+        ? api.watchlistPage(limit: limit, offset: offset)
+        : api.searchWatchlistPage(
+            search: filter.search,
+            provider: filter.provider,
+            limit: limit,
+            offset: offset);
+  }
 }
 
 class _FavoritesNotifier extends PagedListNotifier<LibraryEntry> {
   @override
+  PagedList<LibraryEntry> build() {
+    ref.watch(favoritesFilterProvider);
+    return super.build();
+  }
+
+  @override
   Future<PagedResponse<LibraryEntry>> fetchPage({
     required int limit,
     required int offset,
-  }) =>
-      ref.read(accountApiProvider).favoritesPage(limit: limit, offset: offset);
+  }) {
+    final filter = ref.read(favoritesFilterProvider);
+    final api = ref.read(accountApiProvider);
+    return filter.isEmpty
+        ? api.favoritesPage(limit: limit, offset: offset)
+        : api.searchFavoritesPage(
+            search: filter.search,
+            provider: filter.provider,
+            minRating: filter.minRating,
+            limit: limit,
+            offset: offset);
+  }
 }
 
 class _HistoryNotifier extends PagedListNotifier<HistoryEntry> {
   @override
+  PagedList<HistoryEntry> build() {
+    ref.watch(historyFilterProvider);
+    return super.build();
+  }
+
+  @override
   Future<PagedResponse<HistoryEntry>> fetchPage({
     required int limit,
     required int offset,
-  }) =>
-      ref.read(accountApiProvider).historyPage(limit: limit, offset: offset);
+  }) {
+    final filter = ref.read(historyFilterProvider);
+    final api = ref.read(accountApiProvider);
+    final to = filter.to;
+    return filter.isEmpty
+        ? api.historyPage(limit: limit, offset: offset)
+        : api.searchHistoryPage(
+            search: filter.search,
+            provider: filter.provider,
+            completed: filter.completed,
+            from: filter.from,
+            // The picker gives the start of the last day; include all of it.
+            to: to?.add(const Duration(hours: 23, minutes: 59, seconds: 59)),
+            limit: limit,
+            offset: offset);
+  }
 
   @override
-  Future<List<HistoryEntry>> fetchAllLegacy() =>
-      ref.read(accountApiProvider).history(limit: 100);
+  Future<List<HistoryEntry>>? fetchAllLegacy() =>
+      ref.read(historyFilterProvider).isEmpty
+          ? ref.read(accountApiProvider).history(limit: 100)
+          : null;
 }
 
 final watchlistProvider = NotifierProvider.autoDispose<
@@ -269,4 +341,13 @@ final followCountsProvider =
 /// probing an admin route and treating 403 as "not an admin".
 final isAdminProvider = FutureProvider.autoDispose<bool>((ref) async {
   return ref.watch(settingsApiProvider).isAdmin();
+});
+
+final playlistsProvider = FutureProvider.autoDispose<List<Playlist>>((ref) async {
+  return ref.watch(accountApiProvider).playlists();
+});
+
+final playlistItemsProvider = FutureProvider.autoDispose
+    .family<List<PlaylistItem>, String>((ref, id) async {
+  return ref.watch(accountApiProvider).playlistItems(id);
 });

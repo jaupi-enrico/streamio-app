@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/preferences.dart';
 import 'routing/app_router.dart';
 import 'shared/theme/app_theme.dart';
 import 'shared/tv.dart';
+import 'shared/widgets/accessibility.dart';
 import 'shared/widgets/update_gate.dart';
+import 'state/preferences_provider.dart';
 import 'state/server_config_provider.dart';
 import 'state/startup.dart';
 import 'state/update_providers.dart';
@@ -24,17 +27,26 @@ class StreamioApp extends ConsumerWidget {
       ref.watch(clientOutdatedProvider);
     }
 
+    // Signed out (and before a server is set) this is all defaults.
+    final prefs = ref.watch(currentServerUrlProvider) == null
+        ? const Preferences()
+        : ref.watch(appPreferencesProvider);
+    final theme = AppTheme.forPreferences(prefs);
+
     return MaterialApp.router(
       title: 'Streamio',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.dark,
-      darkTheme: AppTheme.dark,
+      theme: theme,
+      darkTheme: theme,
       themeMode: ThemeMode.dark,
       routerConfig: ref.watch(appRouterProvider),
       // Wraps every route: the version policy applies app-wide, and the
       // blocked case has to be able to replace whatever is on screen.
-      builder: (context, child) => _TvTextFieldEscape(
-        child: UpdateGate(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => AccessibilityScope(
+        preferences: prefs,
+        child: _TvTextFieldEscape(
+          child: UpdateGate(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
   }

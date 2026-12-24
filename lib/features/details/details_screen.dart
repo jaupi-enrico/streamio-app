@@ -2,15 +2,22 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models/models.dart';
+import '../../core/progress_overlay.dart';
+import '../../shared/tv.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../shared/widgets/tv_focusable.dart';
 import '../../state/api_providers.dart';
 import '../../state/auth_providers.dart';
+import '../../state/core_providers.dart';
+import '../../state/preferences_provider.dart';
 import '../downloads/download_sheet.dart';
+import '../social/playlist_sheet.dart';
 import '../social/share_sheet.dart';
 import 'details_providers.dart';
+import 'episode_filter.dart';
 
 /// `details.html` / `details.js`: artwork, metadata, cast, the library
 /// actions (watchlist / favorite / rating / share / watch party), a per-season
@@ -28,8 +35,25 @@ class DetailsScreen extends ConsumerStatefulWidget {
 
 class _DetailsScreenState extends ConsumerState<DetailsScreen> {
   int _selectedSeasonIndex = 0;
+  String _episodeQuery = '';
 
+  /// The viewer's choice on this page, over the `episode_layout` preference.
+  bool? _compact;
+
+  /// Past this many episodes "Auto" means the grid, as on the web.
+  static const _compactThreshold = 60;
+
+  /// The entry this page was opened on. Library actions belong to it.
   ShowRef get _showRef => (provider: widget.provider, showId: widget.showId);
+
+  /// What gets listed, played and downloaded: the same entry, except when the
+  /// server answered from a backup source.
+  ShowRef get _playRef {
+    final served = ref.read(showDetailsProvider(_showRef)).value?.servedFrom;
+    return served == null
+        ? _showRef
+        : (provider: served.provider, showId: served.showId);
+  }
 
   void _play(
     String id, {
@@ -40,13 +64,13 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
   }) {
     final query = {
       'contentType': contentType,
-      'showId': widget.showId,
+      'showId': _playRef.showId,
       if (title != null) 'title': title,
       if (episodeLabel != null) 'episodeLabel': episodeLabel,
       if (startSeconds != null && startSeconds > 0) 't': '$startSeconds',
     };
     context.push(
-        '/watch/${widget.provider}/${Uri.encodeComponent(id)}?${Uri(queryParameters: query).query}');
+        '/watch/${_playRef.provider}/${Uri.encodeComponent(id)}?${Uri(queryParameters: query).query}');
   }
 
   Future<void> _requireSignIn(Future<void> Function() action) async {
@@ -126,23 +150,24 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         final contentType = show is TvShow ? 'episode' : 'movie';
 
         try {
+          final play = _playRef;
           final room = await ref.read(roomsApiProvider).create(
-                provider: widget.provider,
-                showId: widget.showId,
+                provider: play.provider,
+                showId: play.showId,
                 episodeId: episodeId,
                 contentType: contentType,
               );
           if (!mounted) return;
 
-          final playbackId = episodeId ?? widget.showId;
+          final playbackId = episodeId ?? play.showId;
           final query = {
             'contentType': contentType,
-            'showId': widget.showId,
+            'showId': play.showId,
             'title': show.title,
             'room': room.code,
           };
           context.push(
-              '/watch/${widget.provider}/${Uri.encodeComponent(playbackId)}?${Uri(queryParameters: query).query}');
+              '/watch/${play.provider}/${Uri.encodeComponent(playbackId)}?${Uri(queryParameters: query).query}');
         } catch (err) {
           if (mounted) {
             showToast(context, ErrorState.messageFor(err), isError: true);
@@ -156,8 +181,8 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
       context: context,
       isScrollControlled: true,
       builder: (context) => DownloadSheet(
-        provider: widget.provider,
-        showId: widget.showId,
+        provider: _playRef.provider,
+        showId: _playRef.showId,
         contentId: contentId,
         contentType: contentType,
         title: title,
@@ -192,9 +217,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
   // ── Movie ─────────────────────────────────────────────────
 
   Widget _movieBody(Movie movie) {
-    final progressAsync = ref.watch(episodeProgressProvider(
-        (provider: widget.provider, showId: widget.showId, episodeId: null)));
-    final resumeAt = progressAsync.value?.progressSeconds ?? 0;
+    final progress = ref.watch(movieProgressProvider(_showRef)).value;
+    final resumeAt =
+        progress == null || progress.completed ? 0 : progress.progressSeconds;
 
     return CustomScrollView(
       slivers: [
@@ -205,6 +230,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _servedFromNote(movie),
                 _metaLine(
                   year: movie.released?.year,
                   runtime: movie.runtime,
@@ -272,6 +298,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _servedFromNote(tvShow),
                 _metaLine(
                   year: tvShow.released?.year,
                   runtime: tvShow.runtime,
@@ -300,6 +327,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                 if (tvShow.overview != null) Text(tvShow.overview!),
                 const SizedBox(height: 14),
                 _genreChips(tvShow.genres),
+                if (seasons.isNotEmpty) _episodeTools(selectedSeason!),
                 if (seasons.length > 1) ...[
                   const SizedBox(height: 8),
                   SizedBox(
@@ -326,9 +354,11 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         ),
         if (selectedSeason != null)
           _EpisodesSliver(
-            provider: widget.provider,
-            showId: widget.showId,
+            provider: _playRef.provider,
+            saved: _showRef,
             season: selectedSeason,
+            query: _episodeQuery,
+            compact: _isCompact(selectedSeason),
             onPlay: (episode, resumeAt) => _play(
               episode.id,
               contentType: 'episode',
@@ -359,12 +389,52 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     );
   }
 
+  bool _isCompact(Season season) {
+    final layout = ref.watch(appPreferencesProvider).episodeLayout;
+    return _compact ??
+        (layout == 'compact' ||
+            (layout == 'auto' && season.episodes.length > _compactThreshold));
+  }
+
+  Widget _episodeTools(Season season) {
+    final compact = _isCompact(season);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: EpisodeSearchField(
+                onChanged: (v) => setState(() => _episodeQuery = v)),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            icon: Icon(compact ? Icons.view_agenda_outlined : Icons.grid_view),
+            tooltip: compact ? 'Show as cards' : 'Show as a grid',
+            onPressed: () => setState(() => _compact = !compact),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openTrailer(String url) async {
+    final uri = Uri.tryParse(url);
+    var opened = false;
+    if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) {
+      try {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        // A TV box often has nothing that can open it.
+      }
+    }
+    if (!opened && mounted) {
+      showToast(context, 'Couldn\'t open the trailer.', isError: true);
+    }
+  }
+
   static String _episodeLabel(Episode episode, {Season? season}) {
     final seasonNumber = season?.number ?? episode.season?.number;
-    final prefix = seasonNumber != null
-        ? 'S${seasonNumber.toString().padLeft(2, '0')}'
-        : '';
-    return '${prefix}E${episode.number.toString().padLeft(2, '0')}';
+    return episodeCode(seasonNumber, episode.number);
   }
 
   // ── Shared pieces ─────────────────────────────────────────
@@ -374,7 +444,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
       expandedHeight: 280,
       pinned: true,
       flexibleSpace: FlexibleSpaceBar(
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
         background: Stack(
           fit: StackFit.expand,
           children: [
@@ -392,8 +462,15 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.black87],
-                  stops: [0.4, 1],
+                  // Dark at the top too, so the back arrow and status bar
+                  // read over a bright banner.
+                  colors: [
+                    Colors.black54,
+                    Colors.transparent,
+                    Colors.transparent,
+                    Colors.black87,
+                  ],
+                  stops: [0, 0.25, 0.4, 1],
                 ),
               ),
             ),
@@ -438,6 +515,26 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     );
   }
 
+  /// Says where a blocked source's title is actually coming from.
+  Widget _servedFromNote(Show show) {
+    final served = show.servedFrom;
+    if (served == null) return const SizedBox.shrink();
+    final label = ref
+        .watch(providerCatalogProvider)
+        .value
+        ?.providers
+        .where((p) => p.name == served.provider)
+        .firstOrNull
+        ?.displayName;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Chip(
+        avatar: const Icon(Icons.swap_horiz, size: 18),
+        label: Text('Served from ${label ?? served.provider}'),
+      ),
+    );
+  }
+
   Widget _actionRow(Show show) {
     final inWatchlist =
         ref.watch(inWatchlistProvider(_showRef)).value ?? false;
@@ -445,11 +542,24 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         ref.watch(isFavoriteProvider(_showRef)).value ?? false;
     final myRating = ref.watch(myRatingProvider(_showRef)).value;
 
+    final trailer = switch (show) {
+      Movie(:final trailer) => trailer,
+      TvShow(:final trailer) => trailer,
+      _ => null,
+    };
+
     return FocusTraversalGroup(
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
+            // A TV box has no browser to hand it to.
+            if (trailer != null && trailer.isNotEmpty && !isTv(context))
+              _ActionButton(
+                icon: Icons.movie_outlined,
+                label: 'Trailer',
+                onTap: () => _openTrailer(trailer),
+              ),
             _ActionButton(
               icon: inWatchlist ? Icons.bookmark : Icons.bookmark_border,
               label: inWatchlist ? 'In list' : 'Watchlist',
@@ -461,6 +571,12 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
               label: 'Favorite',
               active: isFavorite,
               onTap: _toggleFavorite,
+            ),
+            _ActionButton(
+              icon: Icons.playlist_add,
+              label: 'Playlist',
+              onTap: () => _requireSignIn(() => showPlaylistSheet(
+                  context, widget.provider, widget.showId)),
             ),
             _ActionButton(
               icon: myRating != null ? Icons.star : Icons.star_border,
@@ -585,7 +701,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                       // `HomeScreen._openDetails`. A recommendation always
                       // comes from the same provider as its parent anyway.
                       onTap: () => context.replace(
-                          '/details/${widget.provider}/${Uri.encodeComponent(show.id)}'),
+                          '/details/${_playRef.provider}/${Uri.encodeComponent(show.id)}'),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -712,14 +828,24 @@ class _RatingSheet extends StatelessWidget {
 class _EpisodesSliver extends ConsumerWidget {
   const _EpisodesSliver({
     required this.provider,
-    required this.showId,
+    required this.saved,
     required this.season,
     required this.onPlay,
     required this.onDownload,
+    this.query = '',
+    this.compact = false,
   });
 
+  final String query;
+
+  /// A dense grid of numbers instead of cards.
+  final bool compact;
+
+  /// The source the episodes are listed from.
   final String provider;
-  final String showId;
+
+  /// The entry the page was opened on, which progress is looked up by.
+  final ShowRef saved;
   final Season season;
   final void Function(Episode episode, int resumeAt) onPlay;
   final void Function(Episode episode) onDownload;
@@ -753,8 +879,8 @@ class _EpisodesSliver extends ConsumerWidget {
     );
   }
 
-  Widget _list(BuildContext context, WidgetRef ref, List<Episode> episodes) {
-    if (episodes.isEmpty) {
+  Widget _list(BuildContext context, WidgetRef ref, List<Episode> all) {
+    if (all.isEmpty) {
       return const SliverToBoxAdapter(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -763,15 +889,33 @@ class _EpisodesSliver extends ConsumerWidget {
       );
     }
 
+    // The season isn't stamped on every listing, and the filter matches on it.
+    for (final e in all) {
+      e.season ??= season;
+    }
+    final episodes = filterEpisodes(all, query);
+    if (episodes.isEmpty) {
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('No episodes match.'),
+        ),
+      );
+    }
+
+    final watched = ref.watch(showProgressProvider(saved)).value;
+    final hideSpoilers = ref.watch(appPreferencesProvider).hideSpoilers;
+
+    if (compact) return _grid(context, episodes, watched ?? const {});
+
     return SliverList.separated(
       itemCount: episodes.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) {
         final episode = episodes[i];
-        final progress = ref
-            .watch(episodeProgressProvider(
-                (provider: provider, showId: showId, episodeId: episode.id)))
-            .value;
+        final progress = watched?[episode.id];
+        // Anything not yet started or finished can still spoil.
+        final hidden = hideSpoilers && progress == null;
         final resumeAt =
             progress?.completed == true ? 0 : (progress?.progressSeconds ?? 0);
 
@@ -782,7 +926,7 @@ class _EpisodesSliver extends ConsumerWidget {
             height: 40,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: episode.poster != null
+              child: episode.poster != null && !hidden
                   ? CachedNetworkImage(
                       imageUrl: episode.poster!,
                       fit: BoxFit.cover,
@@ -803,7 +947,7 @@ class _EpisodesSliver extends ConsumerWidget {
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (episode.overview != null)
+              if (episode.overview != null && !hidden)
                 Text(episode.overview!,
                     maxLines: 2, overflow: TextOverflow.ellipsis),
               if (progress != null && progress.progressFraction != null) ...[
@@ -822,6 +966,44 @@ class _EpisodesSliver extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _grid(BuildContext context, List<Episode> episodes,
+      Map<String, HistoryEntry> watched) {
+    final scheme = Theme.of(context).colorScheme;
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverGrid.builder(
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 64,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
+        itemCount: episodes.length,
+        itemBuilder: (context, i) {
+          final episode = episodes[i];
+          final progress = watched[episode.id];
+          final done = progress?.completed == true;
+          // Long press downloads, which the card layout has a button for.
+          return OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              padding: EdgeInsets.zero,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+              backgroundColor: done
+                  ? scheme.primary.withValues(alpha: 0.28)
+                  : progress != null
+                      ? scheme.primary.withValues(alpha: 0.12)
+                      : null,
+            ),
+            onPressed: () =>
+                onPlay(episode, done ? 0 : (progress?.progressSeconds ?? 0)),
+            onLongPress: () => onDownload(episode),
+            child: Text('${episode.number}'),
+          );
+        },
+      ),
     );
   }
 }

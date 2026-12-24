@@ -6,6 +6,7 @@ import '../../core/models/models.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../shared/widgets/provider_picker.dart';
 import '../../state/core_providers.dart';
+import '../../state/preferences_provider.dart';
 import '../watch/now_casting_button.dart';
 import 'home_providers.dart';
 import 'widgets/category_rail.dart';
@@ -115,13 +116,18 @@ class HomeScreen extends ConsumerWidget {
               SliverToBoxAdapter(
                 child: HeroCarousel(
                   items: featured,
+                  provider: activeProvider,
+                  autoplay: ref.watch(appPreferencesProvider
+                      .select((p) => p.heroAutoplay && !p.reduceMotion)),
                   onTap: (show) => _openDetails(context, show, activeProvider),
                 ),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 12)),
               const SliverToBoxAdapter(child: ProviderPicker()),
               const SliverToBoxAdapter(child: SizedBox(height: 12)),
-              SliverToBoxAdapter(
+              if (ref.watch(appPreferencesProvider
+                  .select((p) => p.showContinueWatching)))
+                SliverToBoxAdapter(
                 child: continueAsync.maybeWhen(
                   data: (entries) => ContinueWatchingRail(
                     entries: entries,

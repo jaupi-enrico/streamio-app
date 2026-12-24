@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/tv.dart';
 import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../../../state/auth_providers.dart';
@@ -41,6 +42,25 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     if (ok) await ref.read(authProvider.notifier).refresh();
     if (mounted) setState(() => _saving = false);
   }
+
+  Future<void> _approveTv() async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (context) => const _TvCodeDialog(),
+    );
+    if (code == null || code.isEmpty || !mounted) return;
+    await runGuarded(
+      context,
+      () => ref.read(authApiProvider).claimDeviceLogin(code),
+      successMessage: 'Your TV is signed in.',
+    );
+  }
+
+  Future<void> _resendVerification(String email) => runGuarded(
+        context,
+        () => ref.read(authApiProvider).resendVerification(email),
+        successMessage: 'If that account needs verifying, a new link was sent.',
+      );
 
   Future<void> _signOut() async {
     await ref.read(authProvider.notifier).logout();
@@ -96,6 +116,17 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (user != null && !user.emailVerified)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.mark_email_unread_outlined),
+            title: const Text('Email not verified'),
+            subtitle: Text(user.email),
+            trailing: TextButton(
+              onPressed: () => _resendVerification(user.email),
+              child: const Text('Resend link'),
+            ),
+          ),
         TextField(
           controller: _displayName,
           decoration: const InputDecoration(
@@ -130,6 +161,15 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.push('/server'),
         ),
+        // Approving is the phone's half; a TV is the one showing the code.
+        if (!isTv(context))
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.tv),
+            title: const Text('Sign in a TV'),
+            subtitle: const Text('Enter the code your TV is showing'),
+            onTap: _approveTv,
+          ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.logout),
@@ -152,6 +192,59 @@ class _ProfileTabState extends ConsumerState<ProfileTab> {
           ),
         ),
         const SizedBox(height: 32),
+      ],
+    );
+  }
+}
+
+class _TvCodeDialog extends StatefulWidget {
+  const _TvCodeDialog();
+
+  @override
+  State<_TvCodeDialog> createState() => _TvCodeDialogState();
+}
+
+class _TvCodeDialogState extends State<_TvCodeDialog> {
+  final _code = TextEditingController();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.of(context).pop(_code.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Sign in a TV'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Only enter a code from a TV in front of you: that device '
+              'gets full access to your account.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _code,
+            autofocus: true,
+            autocorrect: false,
+            textCapitalization: TextCapitalization.characters,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+              hintText: 'ABCD-EFGH',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Sign in the TV')),
       ],
     );
   }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/models/models.dart';
 import '../../shared/widgets/async_states.dart';
@@ -10,6 +11,9 @@ import '../../shared/widgets/poster_card.dart';
 import '../../shared/widgets/provider_picker.dart';
 import '../../state/api_providers.dart';
 import '../../state/core_providers.dart';
+import '../../state/preferences_provider.dart';
+import '../catalog/catalog_providers.dart';
+import 'search_refine.dart';
 
 /// `search.html` / `search.js`: a debounced query against `GET /api/search`
 /// with page-by-page appending. The backend rejects an empty query (400), so
@@ -26,6 +30,9 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   static const _debounce = Duration(milliseconds: 400);
 
+  /// Recent searches, under the web's storage key; kept on this device only.
+  static const _recentKey = 'streamio.recentSearches';
+
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
 
@@ -38,6 +45,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Object? _error;
   List<Show> _results = const [];
 
+  SearchType _type = SearchType.all;
+
+  /// Null follows the `search_sort` preference.
+  String? _sort;
+
+  List<String> _recent = const [];
+
   /// Guards against a stale response from a superseded query overwriting a
   /// newer one — only the most recent request's results are accepted.
   int _requestId = 0;
@@ -48,6 +62,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     _controller.text = widget.initialQuery ?? '';
     _scrollController.addListener(_onScroll);
     if (_controller.text.trim().isNotEmpty) _run(_controller.text.trim());
+    _loadRecent();
+  }
+
+  Future<void> _loadRecent() async {
+    final store = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() => _recent = store.getStringList(_recentKey) ?? const []);
+  }
+
+  Future<void> _remember(String query) async {
+    if (!ref.read(appPreferencesProvider).searchHistory) return;
+    final next = [query, ..._recent.where((q) => q != query)].take(8).toList();
+    setState(() => _recent = next);
+    final store = await SharedPreferences.getInstance();
+    await store.setStringList(_recentKey, next);
+  }
+
+  /// "Turning it off also clears it."
+  Future<void> _forget() async {
+    setState(() => _recent = const []);
+    final store = await SharedPreferences.getInstance();
+    await store.remove(_recentKey);
+  }
+
+  void _searchFor(String query) {
+    _debounceTimer?.cancel();
+    _controller.text = query;
+    _remember(query);
+    _run(query);
   }
 
   @override
@@ -146,6 +189,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     ref.listen(activeProviderNameProvider, (_, __) {
       if (_query.isNotEmpty) _run(_query);
     });
+    ref.listen(appPreferencesProvider.select((p) => p.searchHistory),
+        (_, keep) {
+      if (!keep) _forget();
+    });
 
     return Scaffold(
       body: SafeArea(
@@ -159,9 +206,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 autofocus: widget.initialQuery == null,
                 textInputAction: TextInputAction.search,
                 onChanged: _onChanged,
+                // Only a submitted search is worth remembering, not every
+                // prefix typed on the way to it.
                 onSubmitted: (value) {
-                  _debounceTimer?.cancel();
-                  if (value.trim().isNotEmpty) _run(value.trim());
+                  if (value.trim().isNotEmpty) _searchFor(value.trim());
                 },
                 decoration: InputDecoration(
                   hintText: 'Search movies and series',
@@ -188,13 +236,100 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  Widget _body() {
-    if (_query.isEmpty) {
+  /// Before a search: recent ones, and the source's genres to browse.
+  Widget _landing() {
+    final keep = ref.watch(appPreferencesProvider.select((p) => p.searchHistory));
+    final genres = ref.watch(genresProvider).value ?? const <Genre>[];
+    final recent = keep ? _recent : const <String>[];
+    if (recent.isEmpty && genres.isEmpty) {
       return const EmptyState(
         message: 'Type to search the selected provider.',
         icon: Icons.search,
       );
     }
+
+    Widget section(String title, List<Widget> chips) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: chips),
+            ],
+          ),
+        );
+
+    return ListView(
+      children: [
+        if (recent.isNotEmpty)
+          section('Recent searches', [
+            for (final q in recent)
+              ActionChip(label: Text(q), onPressed: () => _searchFor(q)),
+          ]),
+        if (genres.isNotEmpty)
+          section('Browse a genre', [
+            for (final genre in genres)
+              ActionChip(
+                label: Text(genre.name),
+                onPressed: () => context
+                    .go('/catalog?genre=${Uri.encodeComponent(genre.id)}'),
+              ),
+          ]),
+      ],
+    );
+  }
+
+  static const _sorts = [
+    ('relevance', 'Relevance'),
+    ('title', 'Title'),
+    ('rating', 'Rating'),
+    ('year', 'Year'),
+  ];
+
+  Widget _refineBar(String sort) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final (type, label) in const [
+            (SearchType.all, 'All'),
+            (SearchType.movie, 'Movies'),
+            (SearchType.series, 'Series'),
+          ])
+            ChoiceChip(
+              label: Text(label),
+              selected: _type == type,
+              onSelected: (_) => setState(() => _type = type),
+            ),
+          MenuAnchor(
+            menuChildren: [
+              for (final (value, label) in _sorts)
+                MenuItemButton(
+                  autofocus: value == sort,
+                  onPressed: () => setState(() => _sort = value),
+                  trailingIcon: value == sort
+                      ? const Icon(Icons.check, size: 18)
+                      : null,
+                  child: Text(label),
+                ),
+            ],
+            builder: (context, menu, _) => IconButton(
+              icon: const Icon(Icons.sort),
+              tooltip: 'Sort',
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_query.isEmpty) return _landing();
     if (_loading) return const LoadingState();
     if (_error != null) {
       return ErrorState(error: _error!, onRetry: () => _run(_query));
@@ -204,7 +339,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     final activeProvider = ref.watch(activeProviderNameProvider);
+    final preferred =
+        ref.watch(appPreferencesProvider.select((p) => p.searchSort));
+    final sort = _sort ?? preferred;
+    final shown = refineResults(_results, _type, sort);
 
+    return Column(
+      children: [
+        _refineBar(sort),
+        Expanded(
+          child: shown.isEmpty
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('No results match this filter.'),
+                    // A filtered-out page never scrolls, so ask by hand.
+                    if (!_exhausted)
+                      TextButton(
+                          onPressed: _loadMore,
+                          child: const Text('Load more')),
+                  ],
+                )
+              : _grid(shown, activeProvider),
+        ),
+      ],
+    );
+  }
+
+  Widget _grid(List<Show> shown, String activeProvider) {
     return FocusTraversalGroup(
       child: GridView.builder(
         controller: _scrollController,
@@ -215,12 +377,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           crossAxisSpacing: 10,
           mainAxisSpacing: 14,
         ),
-        itemCount: _results.length + (_loadingMore ? 1 : 0),
+        itemCount: shown.length + (_loadingMore ? 1 : 0),
         itemBuilder: (context, i) {
-          if (i >= _results.length) {
+          if (i >= shown.length) {
             return const Center(child: CircularProgressIndicator());
           }
-          final show = _results[i];
+          final show = shown[i];
           return PosterCard(
             show: show,
             width: 140,

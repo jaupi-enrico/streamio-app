@@ -195,8 +195,21 @@ TvShow tvShowFromJson(Map<String, dynamic> json) => TvShow(
 /// `AppAdapter` and is absent on plenty of paths, so it can't be relied on.
 Show? showFromJson(Map<String, dynamic> json) {
   if (json.isEmpty) return null;
-  if (json.containsKey('seasons')) return tvShowFromJson(json);
-  return movieFromJson(json);
+  final served = _servedFrom(json);
+  if (json.containsKey('seasons')) {
+    return tvShowFromJson(json)..servedFrom = served;
+  }
+  return movieFromJson(json)..servedFrom = served;
+}
+
+/// The backup's own `provider`/`id`, when the payload carries `fallback`
+/// (which names what was asked for). The `provider` field alone means nothing.
+ServedFrom? _servedFrom(Map<String, dynamic> json) {
+  if (json['fallback'] is! Map) return null;
+  final provider = _str(json['provider']);
+  final id = json['id']?.toString();
+  if (provider == null || id == null || id.isEmpty) return null;
+  return (provider: provider, showId: id);
 }
 
 /// Anything that can appear inside a `Category.list`: Movie/TvShow rails on

@@ -111,6 +111,52 @@ local playback: leaving it off is what made a title cast fine from a browser and
 error from the app. `refererOf` and `proxiedSourceUrl` build it locally,
 `CastService.castProxyBase` for cast; `test/cast_proxy_url_test.dart` pins both shapes.
 
+## Preferences
+
+Account → Preferences has a control for every one of the web's keys except `language`, with the
+same values and defaults (`core/preferences.dart`). `appPreferencesProvider` loads them for the
+signed-in account and caches them on the device, so they apply offline too; the player re-reads
+them for each playback.
+
+- `preferred_audio_lang` becomes mpv's `alang`; empty keeps the file's default track.
+- `default_quality` and `max_auto_quality` pick the opening track. mpv doesn't switch
+  adaptively, so this happens once per load; the quality menu overrides it.
+- `subtitles` and `preferred_lang` choose the opening subtitle track, from the renditions of a
+  local title or those the resolver returned. A track chosen by hand survives a reconnect.
+- `controls_timeout` (seconds, default 3, 0 keeps them up) and `controls_on_seek` govern the
+  overlay.
+
+## Controls
+
+Speed, subtitles, previous/next episode and a searchable episode list are on the overlay.
+Keyboard bindings are in `features/watch/player_shortcuts.dart`; the help button on desktop lists
+them. `keyboard_shortcuts` turns them off. On a TV the arrows move focus while the overlay is up.
+
+Picture in Picture (`core/picture_in_picture.dart` and `MainActivity.kt`) is Android only and
+hidden on a TV.
+
+## Local titles: subtitles and seek previews
+
+FFmpeg's HLS demuxer skips subtitle renditions, so for a `/api/local-media/` stream the app reads
+the master playlist itself and loads each `.vtt` as an external track (`core/local_media.dart`).
+Seek previews come from `thumbs/thumbs.vtt` beside the playlist: sprite sheets, cropped above the
+seek bar while scrubbing. A title converted without either simply has none. Downloads carry
+neither.
+
+## Stats and sleep timer
+
+The stats overlay (its button, or `D` on a keyboard) reads resolution, bitrate, buffer, dropped
+frames and decoder from mpv once a second.
+
+The sleep timer pauses after 15, 30 or 60 minutes, or stops autoplay after the current episode.
+The timed deadline survives moving to the next episode. It pauses the app's own player, not a
+Chromecast.
+
+## Resuming
+
+The player resumes from the account's progress, taking the backup's if that is newer. See
+[backup sources](accounts-and-admin.md#backup-sources).
+
 ## Watch parties
 
 Watch parties connect to `wss://…/ws/rooms/:code?token=…` (`lib/core/api/room_socket.dart`) with
@@ -118,8 +164,9 @@ the same reconnect and echo-guard behavior as the web frontend's `room-sync.js`.
 
 ## Chromecast
 
-Chromecast uses the deployment's own receiver app id from `GET /api/cast-config`, not a
-hardcoded one; the Cast button hides itself when the platform or the server doesn't support it.
+The receiver app id is a device-local override (Account → Chromecast) if set, else the server's
+`castReceiverAppId` from `GET /api/cast-config`, else the shared Streamio receiver. The Cast button
+hides itself when the platform doesn't support Cast or the SDK failed to start.
 
 ### What triggers a LOAD
 

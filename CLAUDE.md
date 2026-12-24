@@ -261,6 +261,31 @@ The backend half of each is described in `../web/CLAUDE.md`.
   for the page that lands too short to fill the viewport and so never emits a scroll at all — the
   stall `fillViewport()` works around in `../web/public/scripts/account.js`.
 
+- **A title can be served from a backup source.** While an admin has a source disabled,
+  `GET /api/shows/:id` answers with the backup's payload plus `fallback`, parsed into
+  `Show.servedFrom`. Seasons, episodes, playback, downloads and rooms address
+  `servedFrom.provider`/`showId`; watchlist, favourite, rating, playlist and share stay on the
+  entry the user saved (`_showRef` vs `_playRef` in `details_screen.dart`). A direct link into the
+  player (Continue Watching, History) fails to load and is then moved across by `_openOnBackup`.
+- **Progress is shared across a backup pair, by episode label.** `core/progress_overlay.dart` is the
+  port of the web's `overlayProgress`; it only reads. History rows are written as `S1E2`
+  (`episodeCode`), unpadded, because the web matches on the string; older app rows are `S01E02`,
+  which the app reads and the web does not.
+- **Local titles carry extras libmpv can't find.** FFmpeg's HLS demuxer skips subtitle
+  renditions, so `core/local_media.dart` lists them from the master playlist and the player loads
+  the `.vtt` files itself. Seek previews (`thumbs/thumbs.vtt`) are found from the same URL.
+- **Preferences** use the web's keys, values and defaults (`core/preferences.dart`); a new web
+  key needs a `PrefSpec` there *and* something that reads it. Read them through
+  `appPreferencesProvider` (`state/preferences_provider.dart`), which caches them for offline.
+  Quality is picked once per load since mpv does not switch adaptively.
+- **A filtered account listing restarts paging.** `PagedListNotifier` numbers each restart so a
+  page asked for under the old filter is dropped. The watchlist's rating filter is the one test
+  made on the client (nothing server-side stores a title's score), and the server's `search` on
+  these listings matches `show_id`, not the title.
+- **Not ported from the web:** the interface languages (the app is English only), and the local
+  library admin (uploads, conversion queue, collections editor). Collections still appear as home
+  rows, since the server builds those.
+
 ## Playback
 
 `media_kit` (libmpv) rather than `video_player`: it forwards custom HTTP headers to every child

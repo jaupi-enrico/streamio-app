@@ -62,6 +62,15 @@ class FollowSummary extends UserSummary {
 
   final bool isFollowing;
   final DateTime? followedAt;
+
+  /// The follower/following lists don't say, so the caller has to.
+  FollowSummary withFollowing(bool value) => FollowSummary(
+        id: id,
+        displayName: displayName,
+        avatarUrl: avatarUrl,
+        isFollowing: value,
+        followedAt: followedAt,
+      );
 }
 
 class ShareReaction {

@@ -55,17 +55,20 @@ class SocialApi {
     return json['following'] == true || json['is_following'] == true;
   }
 
-  Future<List<FollowSummary>> followers(String userId) async {
-    final json = await _client.get<dynamic>(
-        '/api/social/users/${_seg(userId)}/followers',
-        authenticated: true);
-    return _list(json, FollowSummary.fromJson);
-  }
+  Future<List<FollowSummary>> followers(String userId,
+          {int limit = 50, int offset = 0}) =>
+      _follows(userId, 'followers', limit, offset);
 
-  Future<List<FollowSummary>> following(String userId) async {
+  Future<List<FollowSummary>> following(String userId,
+          {int limit = 50, int offset = 0}) =>
+      _follows(userId, 'following', limit, offset);
+
+  Future<List<FollowSummary>> _follows(
+      String userId, String kind, int limit, int offset) async {
     final json = await _client.get<dynamic>(
-        '/api/social/users/${_seg(userId)}/following',
-        authenticated: true);
+        '/api/social/users/${_seg(userId)}/$kind',
+        authenticated: true,
+        query: {'limit': limit, 'offset': offset});
     return _list(json, FollowSummary.fromJson);
   }
 

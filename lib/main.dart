@@ -29,6 +29,11 @@ Future<void> main() async {
         await rootBundle.loadString('assets/google_fonts/OFL-$family.txt'),
       );
     }
+    yield LicenseEntryWithLineBreaks(
+      ['Atkinson Hyperlegible'],
+      await rootBundle
+          .loadString('assets/fonts/OFL-AtkinsonHyperlegible.txt'),
+    );
   });
 
   // Awaited before the first widget builds: ApiClient stamps X-Client-Version

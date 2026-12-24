@@ -6,8 +6,11 @@ import 'package:go_router/go_router.dart';
 import '../../../core/models/models.dart';
 import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
+import '../../../state/core_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../library_filters.dart';
+import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
 
 enum LibraryKind { watchlist, favorites }
@@ -46,62 +49,92 @@ class LibraryTab extends ConsumerWidget {
       }
     }
 
-    if (list.loading) return const LoadingState();
+    final filterProvider = kind == LibraryKind.watchlist
+        ? watchlistFilterProvider
+        : favoritesFilterProvider;
+    final filter = ref.watch(filterProvider);
+    final bar = LibraryFilterBar(
+      filter: filter,
+      onChanged: (next) => ref.read(filterProvider.notifier).set(next),
+      extra: [
+        FilterDropdown<int>(
+          value: filter.minRating,
+          any: 'Any rating',
+          // Your own score on favorites; the title's on the watchlist.
+          options: const {9: '9+', 8: '8+', 7: '7+', 6: '6+'},
+          onChanged: (v) => ref
+              .read(filterProvider.notifier)
+              .set(filter.withMinRating(v)),
+        ),
+      ],
+    );
+    // Nothing stores a title's score server-side, so the watchlist tests it on
+    // each row once its details are in.
+    final rowRating =
+        kind == LibraryKind.watchlist ? filter.minRating : null;
+
+    // The bar stays put whatever the listing is doing, so a filter that
+    // matches nothing can still be changed.
+    Widget withBar(Widget body) => RefreshIndicator(
+          onRefresh: refresh,
+          child: ListView(children: [
+            bar,
+            SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.45, child: body),
+          ]),
+        );
+
+    if (list.loading) return withBar(const LoadingState());
     if (list.error != null && list.items.isEmpty) {
-      return ErrorState(error: list.error!, onRetry: refresh);
+      return withBar(ErrorState(error: list.error!, onRetry: refresh));
     }
 
     if (list.items.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: refresh,
-        child: ListView(
-          children: [
-            SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.5,
-              child: EmptyState(
-                message: kind == LibraryKind.watchlist
-                    ? 'Your watchlist is empty. Add titles from their page.'
-                    : 'No favorites yet.',
-                icon: kind == LibraryKind.watchlist
-                    ? Icons.bookmark_border
-                    : Icons.favorite_border,
-              ),
-            ),
-          ],
-        ),
-      );
+      return withBar(EmptyState(
+        message: !filter.isEmpty
+            ? 'Nothing matches these filters.'
+            : kind == LibraryKind.watchlist
+                ? 'Your watchlist is empty. Add titles from their page.'
+                : 'No favorites yet.',
+        icon: kind == LibraryKind.watchlist
+            ? Icons.bookmark_border
+            : Icons.favorite_border,
+      ));
     }
 
     return RefreshIndicator(
       onRefresh: refresh,
       child: PagedScrollLoader(
         onLoadMore: notifier.loadMore,
-        child: ListView.separated(
+        child: ListView.builder(
           padding: const EdgeInsets.only(bottom: 8),
-          // Header line, the rows, then the footer — which stays in the list
-          // even once exhausted, so it can hand focus on instead of vanishing
-          // out from under a remote.
-          itemCount: list.items.length + 2,
-          // No rule under the header line, and none above the footer once it
-          // has collapsed to nothing — that would leave a stray line hanging
-          // below the last row.
-          separatorBuilder: (_, index) =>
-              index == 0 || index == list.items.length
-                  ? const SizedBox.shrink()
-                  : const Divider(height: 1),
+          // The bar, the count, the rows, then the footer — which stays in the
+          // list even once exhausted, so it can hand focus on instead of
+          // vanishing out from under a remote.
+          itemCount: list.items.length + 3,
           itemBuilder: (context, i) {
-            if (i == 0) {
-              return PagedListCount(
-                list: list,
-                noun: kind == LibraryKind.watchlist ? 'title' : 'favorite',
-              );
+            if (i == 0) return bar;
+            if (i == 1) {
+              return rowRating != null
+                  ? const SizedBox.shrink()
+                  : PagedListCount(
+                      list: list,
+                      noun: kind == LibraryKind.watchlist
+                          ? 'title'
+                          : 'favorite',
+                    );
             }
-            final index = i - 1;
+            final index = i - 2;
             if (index == list.items.length) {
               return PagedListFooter(list: list, onLoadMore: notifier.loadMore);
             }
             final entry = list.items[index];
-            return _LibraryTile(entry: entry, onRemove: () => remove(entry));
+            return _LibraryTile(
+              key: ValueKey('${entry.provider}:${entry.showId}'),
+              entry: entry,
+              minRating: rowRating,
+              onRemove: () => remove(entry),
+            );
           },
         ),
       ),
@@ -112,9 +145,17 @@ class LibraryTab extends ConsumerWidget {
 /// The row only stores `(provider, show_id)`, so the title and poster are
 /// looked up through [showSummaryProvider] — see there for why.
 class _LibraryTile extends ConsumerWidget {
-  const _LibraryTile({required this.entry, required this.onRemove});
+  const _LibraryTile({
+    super.key,
+    required this.entry,
+    required this.onRemove,
+    this.minRating,
+  });
 
   final LibraryEntry entry;
+
+  /// Hides the row unless the title's own score reaches this.
+  final int? minRating;
   final VoidCallback onRemove;
 
   @override
@@ -126,6 +167,26 @@ class _LibraryTile extends ConsumerWidget {
       title: entry.title,
       poster: entry.poster,
     );
+
+    final min = minRating;
+    if (min != null) {
+      final show = ref
+          .watch(showSummaryProvider(ShowRef(entry.provider, entry.showId)))
+          .value;
+      final rating = switch (show) {
+        TvShow(:final rating) => rating,
+        Movie(:final rating) => rating,
+        _ => null,
+      };
+      if (rating == null || rating < min) return const SizedBox.shrink();
+    }
+
+    final sourceName = ref
+            .watch(providerCatalogProvider)
+            .value
+            ?.byName(entry.provider)
+            ?.displayName ??
+        entry.provider;
 
     return ListTile(
       onTap: () => context.push(
@@ -150,7 +211,7 @@ class _LibraryTile extends ConsumerWidget {
         ),
       ),
       title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(entry.provider,
+      subtitle: Text(sourceName,
           style: Theme.of(context).textTheme.labelSmall),
       trailing: IconButton(
         icon: const Icon(Icons.close),

@@ -77,8 +77,22 @@ class AuthApi {
   /// allows for native clients.
   static const oauthRedirectUri = 'streamio://auth';
 
+  /// `open`, `invite` or `closed`. A server older than the endpoint has no
+  /// such setting and takes anyone, so every failure reads as `open` — the
+  /// register call itself is what enforces the rule.
+  Future<String> registrationMode() async {
+    try {
+      final json = await _client
+          .get<Map<String, dynamic>>('/api/auth/registration');
+      final mode = json['mode']?.toString();
+      return mode == 'invite' || mode == 'closed' ? mode! : 'open';
+    } catch (_) {
+      return 'open';
+    }
+  }
+
   Future<void> register(String email, String password,
-      {String? displayName}) async {
+      {String? displayName, String? inviteCode}) async {
     final json = await _client.post<Map<String, dynamic>>(
       '/api/auth/register',
       body: {
@@ -86,6 +100,8 @@ class AuthApi {
         'password': password,
         if (displayName != null && displayName.isNotEmpty)
           'display_name': displayName,
+        if (inviteCode != null && inviteCode.isNotEmpty)
+          'invite_code': inviteCode,
       },
     );
     await _saveTokens(json);
@@ -119,6 +135,19 @@ class AuthApi {
         body: {'token': token},
       );
 
+  /// Always succeeds for an address the server doesn't know, by design.
+  Future<void> resendVerification(String email) => _client.post<dynamic>(
+        '/api/auth/verify-email/resend',
+        body: {'email': email},
+      );
+
+  /// Signs in the TV showing [userCode] as the signed-in account.
+  Future<void> claimDeviceLogin(String userCode) => _client.post<dynamic>(
+        '/api/auth/device/claim',
+        authenticated: true,
+        body: {'user_code': userCode},
+      );
+
   Future<void> requestPasswordReset(String email) => _client.post<dynamic>(
         '/api/auth/password-reset/request',
         body: {'email': email},
@@ -132,9 +161,12 @@ class AuthApi {
 
   /// The URL to open in a browser tab for OAuth. The backend redirects back
   /// to [oauthRedirectUri] with `?token=&refresh=`.
-  String oauthUrl(String provider) => Uri.parse(_client.absolute('/api/auth/$provider'))
-      .replace(queryParameters: {'redirect_uri': oauthRedirectUri})
-      .toString();
+  /// [inviteCode] only matters when this sign-in would create the account.
+  String oauthUrl(String provider, {String? inviteCode}) =>
+      Uri.parse(_client.absolute('/api/auth/$provider')).replace(queryParameters: {
+        'redirect_uri': oauthRedirectUri,
+        if (inviteCode != null && inviteCode.isNotEmpty) 'invite': inviteCode,
+      }).toString();
 
   /// Starts a TV sign-in and returns the code to put on screen.
   ///

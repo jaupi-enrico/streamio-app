@@ -14,11 +14,14 @@ import 'auth_scaffold.dart';
 /// Email/password sign-in plus the two OAuth providers the backend supports
 /// (`auth/oauth.ts`: google, discord).
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.redirectTo});
+  const LoginScreen({super.key, this.redirectTo, this.inviteCode});
 
   /// Where to land after a successful sign-in — set by the router's auth
   /// guard so a deep link into /account survives the detour through here.
   final String? redirectTo;
+
+  /// Sent with an OAuth sign-in, for an invite-only server.
+  final String? inviteCode;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -83,7 +86,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      final url = ref.read(authApiProvider).oauthUrl(provider);
+      final url = ref.read(authApiProvider).oauthUrl(provider, inviteCode: widget.inviteCode);
       final result = await FlutterWebAuth2.authenticate(
         url: url,
         callbackUrlScheme: Uri.parse(AuthApi.oauthRedirectUri).scheme,

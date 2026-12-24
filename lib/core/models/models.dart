@@ -7,6 +7,7 @@ export 'intro_segment.dart';
 export 'library_item.dart';
 export 'movie.dart';
 export 'people.dart';
+export 'playlist.dart';
 export 'playback_source.dart';
 export 'provider_info.dart';
 export 'room.dart';

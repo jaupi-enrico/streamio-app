@@ -92,6 +92,16 @@ class _ConcurrencyGate {
 
 /// Title/poster for a library or history row, preferring anything the row
 /// itself carried and falling back to the show id so a tile is never blank.
+/// What to call a title whose details can't be fetched: "3892-dune" reads as
+/// "Dune". Ids that aren't a number and a slug are shown as they are.
+String titleFromShowId(String showId) {
+  final slug = RegExp(r'^\d+-([a-z0-9-]+)$').firstMatch(showId)?.group(1);
+  if (slug == null) return showId;
+  final words = slug.replaceAll('-', ' ').trim();
+  if (words.isEmpty) return showId;
+  return words[0].toUpperCase() + words.substring(1);
+}
+
 ({String title, String? poster}) resolveShowDisplay(
   WidgetRef ref, {
   required String provider,
@@ -103,7 +113,7 @@ class _ConcurrencyGate {
 
   final show = ref.watch(showSummaryProvider(ShowRef(provider, showId))).value;
   return (
-    title: title ?? show?.title ?? showId,
+    title: title ?? show?.title ?? titleFromShowId(showId),
     poster: poster ?? show?.poster,
   );
 }

@@ -10,13 +10,14 @@ import '../../state/server_config_provider.dart';
 import 'account_providers.dart';
 import 'tabs/history_tab.dart';
 import 'tabs/library_tab.dart';
+import 'tabs/playlists_tab.dart';
 import 'tabs/preferences_tab.dart';
 import 'tabs/profile_tab.dart';
 import 'tabs/ratings_tab.dart';
 import 'tabs/stats_tab.dart';
 import 'tabs/social_tab.dart';
 
-/// `account.html` — the same eight tabs (watchlist, favorites, history,
+/// `account.html` — the same tabs (watchlist, favorites, playlists, history,
 /// ratings, stats, social, preferences, profile). Admin isn't one of them: it
 /// is an action in the app bar, shown only to accounts the server considers
 /// admins.
@@ -35,6 +36,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
   static const _tabs = <({String id, String label, IconData icon})>[
     (id: 'watchlist', label: 'Watchlist', icon: Icons.bookmark_border),
     (id: 'favorites', label: 'Favorites', icon: Icons.favorite_border),
+    (id: 'playlists', label: 'Playlists', icon: Icons.playlist_play),
     (id: 'history', label: 'History', icon: Icons.history),
     (id: 'ratings', label: 'Ratings', icon: Icons.star_border),
     (id: 'stats', label: 'Stats', icon: Icons.insights_outlined),
@@ -97,7 +99,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
     return Scaffold(
       body: NestedScrollView(
         headerSliverBuilder: (context, _) => [
-          SliverAppBar(
+          // Without the absorber the body scrolls up underneath the pinned
+          // bar and tabs, hiding the first rows of every tab.
+          SliverOverlapAbsorber(
+            handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+            sliver: SliverAppBar(
             pinned: true,
             expandedHeight:
                 kToolbarHeight + _heroHeight + tabBar.preferredSize.height,
@@ -117,6 +123,18 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
                   icon: const Icon(Icons.admin_panel_settings_outlined),
                   onPressed: () => context.push('/admin'),
                 ),
+              // A phone's bottom bar has no room for these two, and nothing
+              // else there leads to them.
+              IconButton(
+                tooltip: 'Providers',
+                icon: const Icon(Icons.video_library_outlined),
+                onPressed: () => context.push('/providers'),
+              ),
+              IconButton(
+                tooltip: 'Watch parties',
+                icon: const Icon(Icons.groups_outlined),
+                onPressed: () => context.push('/rooms'),
+              ),
               IconButton(
                 tooltip: 'Chromecast settings',
                 icon: const Icon(Icons.cast_outlined),
@@ -129,13 +147,21 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
               ),
             ],
             bottom: tabBar,
+            ),
           ),
         ],
-        body: TabBarView(
+        body: Padding(
+          padding: EdgeInsets.only(
+            top: MediaQuery.paddingOf(context).top +
+                kToolbarHeight +
+                tabBar.preferredSize.height,
+          ),
+          child: TabBarView(
           controller: _controller,
           children: const [
             LibraryTab(kind: LibraryKind.watchlist),
             LibraryTab(kind: LibraryKind.favorites),
+            PlaylistsTab(),
             HistoryTab(),
             RatingsTab(),
             StatsTab(),
@@ -143,6 +169,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
             PreferencesTab(),
             ProfileTab(),
           ],
+          ),
         ),
       ),
     );

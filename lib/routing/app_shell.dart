@@ -30,7 +30,7 @@ class AppShell extends ConsumerStatefulWidget {
   /// replaces that bar entirely, so they have to appear there too or they
   /// become unreachable with a remote — there is no other route to them.
   static const _extras = <_Destination>[
-    _Destination('/providers', 'Providers', Icons.tune, Icons.tune),
+    _Destination('/providers', 'Providers', Icons.video_library_outlined, Icons.video_library),
     _Destination('/rooms', 'Parties', Icons.groups_outlined, Icons.groups),
   ];
 
@@ -157,17 +157,21 @@ class _AppShellState extends ConsumerState<AppShell> {
       // The bottom bar is a touch affordance on a phone; there's no D-pad
       // case to escape into, so the page keeps the default traversal.
       body: widget.child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: go,
-        destinations: [
-          for (final destination in AppShell._destinations)
-            NavigationDestination(
-              icon: Icon(destination.icon),
-              selectedIcon: Icon(destination.selectedIcon),
-              label: destination.label,
-            ),
-        ],
+      // A large system font would wrap the labels; icons carry the meaning.
+      bottomNavigationBar: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1,
+        child: NavigationBar(
+          selectedIndex: index,
+          onDestinationSelected: go,
+          destinations: [
+            for (final destination in AppShell._destinations)
+              NavigationDestination(
+                icon: Icon(destination.icon),
+                selectedIcon: Icon(destination.selectedIcon),
+                label: destination.label,
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -444,7 +448,7 @@ class _WideNavBar extends ConsumerWidget implements PreferredSizeWidget {
         IconButton(
           tooltip: 'Providers',
           onPressed: () => context.push('/providers'),
-          icon: const Icon(Icons.tune),
+          icon: const Icon(Icons.video_library_outlined),
         ),
         IconButton(
           tooltip: 'Watch parties',

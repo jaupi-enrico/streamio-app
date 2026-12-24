@@ -162,22 +162,22 @@ class _CastSettingsScreenState extends ConsumerState<CastSettingsScreen> {
           ),
 
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton(
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton(
                   onPressed: _saving ? null : _save,
                   child: const Text('Save'),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton(
+                OutlinedButton(
                   onPressed: _saving || override == null ? null : _clear,
                   child: const Text('Use server\'s ID'),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
 
           if (needsRestart) ...[

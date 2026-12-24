@@ -59,6 +59,9 @@ class TvShow implements Show {
   final List<Show> recommendations;
 
   @override
+  ServedFrom? servedFrom;
+
+  @override
   final bool isFavorite;
   final DateTime? released;
   final int? favoritedAtMillis;

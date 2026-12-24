@@ -4,10 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/models/models.dart';
+import '../../../core/progress_overlay.dart';
 import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../library_filters.dart';
+import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
 
 /// Watch history, with the same per-entry and clear-all deletes the web
@@ -54,26 +57,99 @@ class HistoryTab extends ConsumerWidget {
       if (ok) notifier.clear();
     }
 
-    if (list.loading) return const LoadingState();
+    Future<void> complete(HistoryEntry entry) async {
+      final ok = await runGuarded(
+        context,
+        () => ref.read(accountApiProvider).markComplete(
+              provider: entry.provider,
+              showId: entry.showId,
+              episodeId: entry.episodeId,
+            ),
+        successMessage: 'Marked as complete',
+      );
+      if (!ok) return;
+      bool same(HistoryEntry e) =>
+          e.provider == entry.provider &&
+          e.showId == entry.showId &&
+          e.episodeId == entry.episodeId;
+      if (ref.read(historyFilterProvider).completed == false) {
+        notifier.removeWhere(same);
+      } else {
+        notifier.updateWhere(
+          same,
+          (e) => HistoryEntry(
+            provider: e.provider,
+            showId: e.showId,
+            episodeId: e.episodeId,
+            episodeLabel: e.episodeLabel,
+            title: e.title,
+            poster: e.poster,
+            progressSeconds: e.durationSeconds ?? e.progressSeconds,
+            durationSeconds: e.durationSeconds,
+            completed: true,
+            watchedAt: e.watchedAt,
+          ),
+        );
+      }
+    }
+
+    final filter = ref.watch(historyFilterProvider);
+    void apply(LibraryFilter next) =>
+        ref.read(historyFilterProvider.notifier).set(next);
+    String day(DateTime d) => MaterialLocalizations.of(context).formatShortDate(d);
+    final bar = LibraryFilterBar(
+      filter: filter,
+      onChanged: apply,
+      extra: [
+        FilterDropdown<bool>(
+          value: filter.completed,
+          any: 'Any status',
+          options: const {true: 'Completed', false: 'In progress'},
+          onChanged: (v) => apply(filter.withCompleted(v)),
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.date_range, size: 18),
+          label: Text(filter.from == null
+              ? 'Any date'
+              : '${day(filter.from!)} – ${day(filter.to!)}'),
+          onPressed: () async {
+            final range = await showDateRangePicker(
+              context: context,
+              firstDate: DateTime(2000),
+              lastDate: DateTime.now(),
+              initialDateRange: filter.from == null
+                  ? null
+                  : DateTimeRange(start: filter.from!, end: filter.to!),
+            );
+            if (range != null) {
+              apply(filter.withDates(range.start, range.end));
+            }
+          },
+        ),
+      ],
+    );
+
+    Widget withBar(Widget body) => RefreshIndicator(
+          onRefresh: refresh,
+          child: ListView(children: [
+            bar,
+            SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.45, child: body),
+          ]),
+        );
+
+    if (list.loading) return withBar(const LoadingState());
     if (list.error != null && list.items.isEmpty) {
-      return ErrorState(error: list.error!, onRetry: refresh);
+      return withBar(ErrorState(error: list.error!, onRetry: refresh));
     }
 
     if (list.items.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: refresh,
-        child: ListView(
-          children: [
-            SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.5,
-              child: const EmptyState(
-                message: 'Nothing watched yet.',
-                icon: Icons.history,
-              ),
-            ),
-          ],
-        ),
-      );
+      return withBar(EmptyState(
+        message: filter.isEmpty
+            ? 'Nothing watched yet.'
+            : 'Nothing matches these filters.',
+        icon: Icons.history,
+      ));
     }
 
     // "Clear history" only once the list has actually ended. Rendered under a
@@ -86,16 +162,17 @@ class HistoryTab extends ConsumerWidget {
         onLoadMore: notifier.loadMore,
         child: ListView.separated(
           padding: const EdgeInsets.only(bottom: 24),
-          itemCount: list.items.length + 2 + (hasClear ? 1 : 0),
+          itemCount: list.items.length + 3 + (hasClear ? 1 : 0),
           separatorBuilder: (_, index) =>
-              index == 0 || index >= list.items.length
+              index <= 1 || index >= list.items.length + 1
                   ? const SizedBox.shrink()
                   : const Divider(height: 1),
           itemBuilder: (context, i) {
-            if (i == 0) {
+            if (i == 0) return bar;
+            if (i == 1) {
               return PagedListCount(list: list, noun: 'entry');
             }
-            final index = i - 1;
+            final index = i - 2;
 
             if (index == list.items.length) {
               return PagedListFooter(list: list, onLoadMore: notifier.loadMore);
@@ -114,6 +191,7 @@ class HistoryTab extends ConsumerWidget {
             final entry = list.items[index];
             return _HistoryTile(
               entry: entry,
+              onComplete: entry.completed ? null : () => complete(entry),
               onRemove: () async {
                 final ok = await runGuarded(
                   context,
@@ -153,9 +231,14 @@ class HistoryTab extends ConsumerWidget {
 /// A history row carries only `(provider, show_id)`, so its title and poster
 /// come from [showSummaryProvider] — see there for why.
 class _HistoryTile extends ConsumerWidget {
-  const _HistoryTile({required this.entry, required this.onRemove});
+  const _HistoryTile({
+    required this.entry,
+    required this.onRemove,
+    this.onComplete,
+  });
 
   final HistoryEntry entry;
+  final VoidCallback? onComplete;
   final Future<void> Function() onRemove;
 
   @override
@@ -191,7 +274,8 @@ class _HistoryTile extends ConsumerWidget {
         children: [
           Text(
             [
-              if (entry.episodeLabel != null) entry.episodeLabel!,
+              if (entry.episodeLabel != null)
+                displayEpisodeLabel(entry.episodeLabel!),
               if (entry.completed)
                 'Watched'
               else
@@ -208,10 +292,21 @@ class _HistoryTile extends ConsumerWidget {
           ],
         ],
       ),
-      trailing: IconButton(
-        icon: const Icon(Icons.close),
-        tooltip: 'Remove',
-        onPressed: onRemove,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onComplete != null)
+            IconButton(
+              icon: const Icon(Icons.check),
+              tooltip: 'Mark as complete',
+              onPressed: onComplete,
+            ),
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Remove',
+            onPressed: onRemove,
+          ),
+        ],
       ),
     );
   }

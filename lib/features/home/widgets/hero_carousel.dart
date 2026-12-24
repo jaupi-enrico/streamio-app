@@ -5,10 +5,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/models/models.dart';
+import 'hero_watchlist_button.dart';
 
 /// Mirrors home.js's `buildHero()` / dots / `setInterval` auto-advance.
 class HeroCarousel extends StatefulWidget {
-  const HeroCarousel({super.key, required this.items, required this.onTap});
+  const HeroCarousel({
+    super.key,
+    required this.items,
+    required this.onTap,
+    required this.provider,
+    this.autoplay = true,
+  });
+
+  /// The source the items were listed from, which saving one needs.
+  final String provider;
+  final bool autoplay;
 
   final List<Show> items;
   final void Function(Show show) onTap;
@@ -19,6 +30,8 @@ class HeroCarousel extends StatefulWidget {
 
 class _HeroCarouselState extends State<HeroCarousel> {
   late final PageController _controller = PageController();
+  final _carouselNode = FocusNode(debugLabel: 'hero');
+  final _saveNode = FocusNode(debugLabel: 'hero-watchlist');
   Timer? _timer;
   int _index = 0;
   bool _focused = false;
@@ -33,7 +46,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
     _timer?.cancel();
     // Paused while focused so a D-pad user isn't fighting the auto-advance
     // while trying to page manually (see _pageBy).
-    if (widget.items.length <= 1 || _focused) return;
+    if (widget.items.length <= 1 || _focused || !widget.autoplay) return;
     _timer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!mounted || !_controller.hasClients) return;
       final next = (_index + 1) % widget.items.length;
@@ -57,8 +70,9 @@ class _HeroCarouselState extends State<HeroCarousel> {
   @override
   void didUpdateWidget(covariant HeroCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.items != widget.items) {
-      _index = 0;
+    if (oldWidget.items != widget.items) _index = 0;
+    if (oldWidget.items != widget.items ||
+        oldWidget.autoplay != widget.autoplay) {
       _startAutoAdvance();
     }
   }
@@ -67,6 +81,8 @@ class _HeroCarouselState extends State<HeroCarousel> {
   void dispose() {
     _timer?.cancel();
     _controller.dispose();
+    _carouselNode.dispose();
+    _saveNode.dispose();
     super.dispose();
   }
 
@@ -78,11 +94,20 @@ class _HeroCarouselState extends State<HeroCarousel> {
             const _PageIntent(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight):
             const _PageIntent(1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown):
+            const _ToSaveIntent(),
       };
 
   Map<Type, Action<Intent>> get _carouselActions => {
         _PageIntent: CallbackAction<_PageIntent>(
           onInvoke: (intent) => _pageBy(intent.delta),
+        ),
+        // The button lies inside the banner's rectangle, where directional
+        // traversal never looks, so "down" has to hand focus to it.
+        _ToSaveIntent: CallbackAction<_ToSaveIntent>(
+          onInvoke: (_) => _saveNode.context != null
+              ? _saveNode.requestFocus()
+              : _carouselNode.focusInDirection(TraversalDirection.down),
         ),
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) => widget.onTap(widget.items[_index]),
@@ -93,6 +118,23 @@ class _HeroCarouselState extends State<HeroCarousel> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
 
+    return Stack(
+      children: [
+        _carousel(context),
+        Positioned(
+          right: 16,
+          bottom: 28,
+          child: HeroWatchlistButton(
+            focusNode: _saveNode,
+            provider: widget.provider,
+            showId: widget.items[_index.clamp(0, widget.items.length - 1)].id,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _carousel(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
 
     return Shortcuts(
@@ -100,6 +142,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
       child: Actions(
         actions: _carouselActions,
         child: Focus(
+          focusNode: _carouselNode,
           onFocusChange: _handleFocusChange,
           child: Container(
             decoration: BoxDecoration(
@@ -144,7 +187,8 @@ class _HeroCarouselState extends State<HeroCarousel> {
                             ),
                             Positioned(
                               left: 20,
-                              right: 20,
+                              // Clear of the watchlist button.
+                              right: 76,
                               bottom: 28,
                               child: Text(
                                 show.title,
@@ -201,4 +245,8 @@ class _PageIntent extends Intent {
   const _PageIntent(this.delta);
 
   final int delta;
+}
+
+class _ToSaveIntent extends Intent {
+  const _ToSaveIntent();
 }

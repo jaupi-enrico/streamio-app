@@ -116,12 +116,14 @@ class AuthNotifier extends Notifier<AsyncValue<AppUser?>> {
     }
   }
 
-  Future<void> register(String email, String password, {String? displayName}) async {
+  Future<void> register(String email, String password,
+      {String? displayName, String? inviteCode}) async {
     state = const AsyncValue.loading();
     try {
       await ref
           .read(authApiProvider)
-          .register(email, password, displayName: displayName);
+          .register(email, password,
+              displayName: displayName, inviteCode: inviteCode);
       state = AsyncValue.data(await _fetchUser());
     } catch (err, stack) {
       state = AsyncValue.error(err, stack);

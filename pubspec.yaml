@@ -81,6 +81,7 @@ dependencies:
 
   # Download ids, temp manifest filenames
   uuid: ^4.5.1
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:
@@ -106,6 +107,16 @@ flutter:
     # the names are the Google Fonts API's own and must not be changed; the
     # weights are exactly the ones the text theme asks for.
     - assets/google_fonts/
+    - assets/fonts/OFL-AtkinsonHyperlegible.txt
+
+  # The "readable font" preference. A declared family rather than google_fonts:
+  # it is applied to the whole theme at once, whatever weights a widget asks for.
+  fonts:
+    - family: Atkinson Hyperlegible
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegible-Regular.ttf
+        - asset: assets/fonts/AtkinsonHyperlegible-Bold.ttf
+          weight: 700
 
 # Launcher icons, generated from the website's own mark
 # (web/public/icons/site-icon.png) so the app and the site read as one thing.

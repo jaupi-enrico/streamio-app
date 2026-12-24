@@ -169,6 +169,7 @@ class AccountApi {
   Future<PagedResponse<LibraryEntry>> searchFavoritesPage({
     String? provider,
     String? search,
+    int? minRating,
     required int limit,
     required int offset,
   }) =>
@@ -179,6 +180,7 @@ class AccountApi {
         query: {
           if (provider != null) 'provider': provider,
           if (search != null && search.isNotEmpty) 'search': search,
+          if (minRating != null) 'min_rating': minRating,
           'limit': limit,
           'offset': offset,
         },
@@ -357,10 +359,108 @@ class AccountApi {
     });
   }
 
+  /// Every episode row of one show, for marking a season list in one request
+  /// and for reading the other side of a backup pair.
+  Future<List<HistoryEntry>> showProgress(
+      String provider, String showId) async {
+    final json = await _client.get<List<dynamic>>(
+        '/api/account/history/progress/${_seg(provider)}/${_seg(showId)}',
+        authenticated: true);
+    return [
+      for (final row in json.whereType<Map>())
+        HistoryEntry.fromJson(
+            {'provider': provider, 'show_id': showId, ...row.cast()}),
+    ];
+  }
+
+  /// The same title on the other side of a configured backup pair, or null —
+  /// including on a server without backup providers.
+  Future<({String provider, String showId})?> counterpart(
+      String provider, String showId) async {
+    try {
+      final json = await _client.get<dynamic>(
+          '/api/account/history/counterpart/${_seg(provider)}/${_seg(showId)}',
+          authenticated: true);
+      if (json is! Map) return null;
+      final other = json['provider']?.toString();
+      final id = json['showId']?.toString();
+      return other == null || id == null ? null : (provider: other, showId: id);
+    } on ApiException {
+      return null;
+    }
+  }
+
+  // ── Playlists ─────────────────────────────────────────────
+
+  Future<List<Playlist>> playlists() async {
+    final json =
+        await _client.get<List<dynamic>>('/api/playlists', authenticated: true);
+    return [
+      for (final row in json.whereType<Map>()) Playlist.fromJson(row.cast()),
+    ];
+  }
+
+  Future<Playlist> createPlaylist(String name) async {
+    final json = await _client.post<Map<String, dynamic>>('/api/playlists',
+        authenticated: true, body: {'name': name});
+    return Playlist.fromJson(json);
+  }
+
+  Future<void> renamePlaylist(String id, String name) =>
+      _client.patch<dynamic>('/api/playlists/${_seg(id)}',
+          authenticated: true, body: {'name': name});
+
+  Future<void> deletePlaylist(String id) => _client
+      .delete<dynamic>('/api/playlists/${_seg(id)}', authenticated: true);
+
+  Future<List<PlaylistItem>> playlistItems(String id) async {
+    final json = await _client.get<Map<String, dynamic>>(
+        '/api/playlists/${_seg(id)}',
+        authenticated: true);
+    return [
+      for (final row in (json['items'] as List? ?? const []).whereType<Map>())
+        (
+          provider: row['provider']?.toString() ?? '',
+          showId: row['show_id']?.toString() ?? '',
+        ),
+    ];
+  }
+
+  /// Ids of the user's playlists already holding this title.
+  Future<Set<String>> playlistsContaining(
+      String provider, String showId) async {
+    final json = await _client.get<Map<String, dynamic>>(
+        '/api/playlists/containing',
+        authenticated: true,
+        query: {'provider': provider, 'show_id': showId});
+    return {for (final id in json['playlists'] as List? ?? const []) '$id'};
+  }
+
+  Future<void> addToPlaylist(String id, String provider, String showId) =>
+      _client.post<dynamic>('/api/playlists/${_seg(id)}/items',
+          authenticated: true, body: {'provider': provider, 'show_id': showId});
+
+  Future<void> removeFromPlaylist(String id, String provider, String showId) =>
+      _client.delete<dynamic>(
+          '/api/playlists/${_seg(id)}/items/${_seg(provider)}/${_seg(showId)}',
+          authenticated: true);
+
+  Future<void> orderPlaylist(String id, List<PlaylistItem> items) =>
+      _client.put<dynamic>(
+        '/api/playlists/${_seg(id)}/order',
+        authenticated: true,
+        body: {
+          'items': [
+            for (final i in items) {'provider': i.provider, 'show_id': i.showId},
+          ],
+        },
+      );
+
   Future<void> markComplete({
     required String provider,
     required String showId,
-    required String episodeId,
+    /// Null for a movie, which is one row without an episode.
+    String? episodeId,
   }) =>
       _client.put<dynamic>(
         '/api/account/history/complete',

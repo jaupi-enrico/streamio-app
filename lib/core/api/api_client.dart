@@ -308,8 +308,8 @@ class ApiClient {
   /// Runs the call, retrying while the server answers with something that
   /// isn't data at all.
   ///
-  /// A deployment may power its host down once it has been idle (see
-  /// `IdleShutdownService`), with the proxy in front of it serving a static
+  /// A deployment may power its host down once it has been idle (server-up
+  /// does this), with the proxy in front of it serving a static
   /// waiting page — a plain 200 of HTML — until the box is back.
   /// Sitting in the player is the app's longest stretch of near-zero API
   /// traffic, so coming back out to a menu refresh is exactly when it finds
@@ -462,7 +462,7 @@ class ApiClient {
       try {
         current = await _dio.request<dynamic>(
           target.toString(),
-          data: body,
+          data: _replayable(body),
           options: Options(method: method, headers: headers),
         );
       } on DioException catch (err) {
@@ -473,6 +473,11 @@ class ApiClient {
 
     return current;
   }
+
+  /// A multipart body is a one-shot stream, so each attempt — a redirect hop
+  /// or the replay after a refresh — needs its own copy.
+  static Object? _replayable(Object? body) =>
+      body is FormData ? body.clone() : body;
 
   Future<Response<dynamic>> _raw(
     String method,
@@ -512,7 +517,7 @@ class ApiClient {
     try {
       return await _dio.request<dynamic>(
         path,
-        data: body,
+        data: _replayable(body),
         queryParameters: query,
         options: Options(method: method, headers: headers),
       );

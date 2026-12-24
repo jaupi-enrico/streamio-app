@@ -111,7 +111,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) =>
-            LoginScreen(redirectTo: state.uri.queryParameters['redirect']),
+            LoginScreen(
+                redirectTo: state.uri.queryParameters['redirect'],
+                inviteCode: state.uri.queryParameters['invite']),
       ),
       GoRoute(
         path: '/register',

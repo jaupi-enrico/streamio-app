@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -14,23 +15,38 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/local_media.dart';
+import '../../core/picture_in_picture.dart';
+import '../../core/preferences.dart';
+import '../../core/track_names.dart';
 import '../../core/models/models.dart';
+import '../../core/progress_overlay.dart';
 import '../../shared/tv.dart';
 import '../../shared/user_facing_error.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../state/api_providers.dart';
 import '../../state/auth_providers.dart';
 import '../../state/download_providers.dart';
+import '../../state/preferences_provider.dart';
 import '../../state/server_config_provider.dart';
 import '../../state/cast_providers.dart';
 import '../../core/cast/cast_service.dart'
     show CastEpisodeRef, CastPayload, CastService, CastState, CastSubtitle;
 import '../details/details_providers.dart'
-    show flatEpisodesProvider, nextEpisodeProvider, showDetailsProvider;
+    show
+        flatEpisodesProvider,
+        movieProgressProvider,
+        nextEpisodeProvider,
+        showDetailsProvider,
+        showProgressProvider;
 import '../social/share_sheet.dart';
 import 'cast_control_panel.dart';
 import 'cast_sheet.dart';
+import 'episode_sheet.dart';
+import 'player_shortcuts.dart';
 import 'room_panel.dart';
+import 'seek_preview.dart';
+import 'stats_overlay.dart';
 import 'watch_providers.dart';
 
 /// The player.
@@ -265,6 +281,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// outlive each hide/show cycle.
   final _playPauseFocus = FocusNode(debugLabel: 'play/pause');
 
+  /// The following episode as of the last build, for the skip key.
+  Episode? _nextEpisode;
+
   /// Set by the prompt's cancel button. Once cancelled, autoplay stays off
   /// for the rest of this screen's life (a new episode is a new
   /// [WatchScreen], so it resets naturally) — same session-scoped opt-out as
@@ -312,8 +331,67 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// future on every later [_load] costs nothing.
   late final Future<void> _networkTuning = _tuneNetworkOptions();
 
+  // ── Extras ───────────────────────────────────────────────
+
+  /// Subtitle files of a local title, which libmpv can't see by itself.
+  List<ExternalSubtitle> _externalSubtitles = const [];
+
+  /// Seek-bar previews; empty for anything but a converted local title.
+  List<ThumbCue> _thumbs = const [];
+
+  Preferences _preferences = const Preferences();
+  late final Future<void> _preferencesLoaded = _loadPreferences();
+
+  /// Starting quality and subtitles are applied once per load, then the
+  /// viewer's menus win.
+  bool _qualityPending = false;
+  bool _subtitlePending = false;
+
+  /// A local title's subtitle files are only known after it has opened.
+  bool _awaitingExtras = false;
+
+  /// What the viewer picked by hand ('' for off), so a reconnect keeps it.
+  String? _chosenSubtitle;
+
+  /// Playback speed, carried across reconnects.
+  double _rate = 1;
+
+  /// Volume to go back to on unmute.
+  double? _volumeBeforeMute;
+
+  /// The skip segment the playhead is in, so an automatic skip fires on
+  /// entering it and not on every tick.
+  SkipSegmentType? _insideSegment;
+
+  /// A short-lived indicator for keys that change something without raising
+  /// the overlay.
+  String? _osd;
+  Timer? _osdTimer;
+
+  bool _pipSupported = false;
+  bool _fullscreen = false;
+
+  static final _isDesktop =
+      Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+
+  bool _showStats = false;
+
+  /// Static: every episode is a new [WatchScreen], and a sleep timer that
+  /// reset on autoplay-next would never fire.
+  static DateTime? _sleepAt;
+  Timer? _sleepTimer;
+  bool _sleepAfterEpisode = false;
+
   bool get _isOffline => widget.downloadId != null;
   String get _contentType => widget.contentType ?? 'episode';
+
+  /// Older history rows carry "S01E02"; rewrite to the form the web matches.
+  String? get _historyLabel {
+    final code = parseEpisodeCode(widget.episodeLabel);
+    return code?.season == null
+        ? widget.episodeLabel
+        : episodeCode(code!.season, code.episode);
+  }
   String get _historyShowId => widget.showId ?? widget.id;
   String? get _historyEpisodeId => _contentType == 'episode' ? widget.id : null;
 
@@ -331,8 +409,14 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       unawaited(_saveProgress());
     });
     _wirePlayerStreams();
+    PictureInPicture.active.addListener(_onPictureInPicture);
+    PictureInPicture.onClosed = () => unawaited(_player.pause());
+    unawaited(PictureInPicture.isSupported().then((supported) {
+      if (mounted && supported) setState(() => _pipSupported = true);
+    }));
     _wireCastAutoLoad();
     _wireCastProgress();
+    _armSleepTimer();
     _load();
     // Independent of _load(): segments are per-episode, not per-server, so a
     // server retry (_pickServer) must not re-fetch them. Fire-and-forget —
@@ -434,6 +518,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     _tv = isTv(context);
   }
 
+  void _onPictureInPicture() {
+    if (mounted) setState(() {});
+  }
+
   void _wirePlayerStreams() {
     _subscriptions.addAll([
       _player.stream.position.listen((position) {
@@ -448,7 +536,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         // field exact and only rebuild when the displayed value moves.
         final changed = position.inSeconds != _position.inSeconds;
         _position = position;
-        if (changed) setState(() {});
+        if (changed) {
+          _autoSkip();
+          setState(() {});
+        }
       }),
       _player.stream.duration.listen((duration) {
         if (!mounted) return;
@@ -467,6 +558,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         }
         // Pausing is the save point users expect to survive a force-quit.
         if (!playing) unawaited(_saveProgress());
+      }),
+      _player.stream.tracks.listen((tracks) {
+        _applyStartQuality(tracks.video);
+        _applySubtitlePreference();
       }),
       _player.stream.completed.listen((completed) {
         if (completed) unawaited(_onCompleted());
@@ -690,6 +785,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     _progressTimer?.cancel();
     _hideControlsTimer?.cancel();
     _stallWatchdog?.cancel();
+    _sleepTimer?.cancel();
+    _osdTimer?.cancel();
+    PictureInPicture.active.removeListener(_onPictureInPicture);
+    PictureInPicture.onClosed = null;
+    if (_fullscreen) unawaited(defaultExitNativeFullscreen());
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
@@ -729,6 +829,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
     try {
       await _networkTuning;
+      // Before the resume point: whether to resume is one of them.
+      await _preferencesLoaded;
+      _externalSubtitles = const [];
       final start = resumeFrom != null
           ? (resumeFrom > const Duration(seconds: 5) ? resumeFrom : null)
           : await _resolveStartPosition();
@@ -739,9 +842,15 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
               start: start,
               fresh: fresh);
 
+      await _applyAudioLanguage();
       _resumeConfirmed = start == null;
       _userSeeked = false;
+      _qualityPending = true;
+      _subtitlePending = true;
+      _awaitingExtras = !_isOffline && isLocalMediaMaster(_rawStreamUrl);
       await _player.open(media);
+      await _player.setRate(_rate);
+      if (!_isOffline) unawaited(_loadLocalExtras(generation));
       if (mounted) setState(() => _loading = false);
       _startProgressTimer();
       unawaited(_confirmResumePosition(start, generation));
@@ -750,6 +859,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       // `_rawStreamUrl` null. It is set now.
       _maybeAutoCast();
     } catch (err) {
+      // The source may have been disabled since this link was made — from
+      // Continue Watching or History, say. Its backup plays under other ids.
+      if (await _openOnBackup()) return;
       if (mounted) {
         setState(() {
           _error = err;
@@ -757,6 +869,277 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         });
       }
     }
+  }
+
+  // ── Backup source ─────────────────────────────────────────
+
+  Future<Show?> _showOf(({String provider, String showId}) key) => _held(
+      ref.listenManual(showDetailsProvider(key).future, (_, __) {}));
+
+  /// Keeps an auto-disposed provider alive until its value is in: a bare
+  /// `ref.read(….future)` has no listener, so it can be torn down mid-load.
+  Future<T> _held<T>(ProviderSubscription<Future<T>> subscription) async {
+    try {
+      return await subscription.read();
+    } finally {
+      subscription.close();
+    }
+  }
+
+  /// Moves to the backup's copy of this title, when the server says there is
+  /// one. Returns whether it navigated away.
+  Future<bool> _openOnBackup() async {
+    if (_isOffline || widget.roomCode != null || !mounted) return false;
+    final saved = (provider: widget.provider, showId: _historyShowId);
+    try {
+      final show = await _showOf(saved);
+      final served = show?.servedFrom;
+      if (served == null) return false;
+
+      String? id;
+      if (_contentType == 'movie') {
+        id = served.showId;
+      } else {
+        final code = parseEpisodeCode(widget.episodeLabel);
+        if (code != null) {
+          final episodes = await _held(ref.listenManual(
+              flatEpisodesProvider(
+                      (provider: served.provider, showId: served.showId))
+                  .future,
+              (_, __) {}));
+          var matches = episodes.where((e) =>
+              e.number == code.episode && e.season?.number == code.season);
+          if (matches.isEmpty) {
+            matches = episodes.where((e) => e.number == code.episode);
+          }
+          if (matches.length == 1) id = matches.single.id;
+        }
+      }
+      if (!mounted) return false;
+
+      // No matching episode: the title's page is the place to pick one.
+      if (id == null) {
+        context.pushReplacement(
+            '/details/${widget.provider}/${Uri.encodeComponent(_historyShowId)}');
+        return true;
+      }
+      final query = {
+        'contentType': _contentType,
+        'showId': served.showId,
+        if (widget.title != null) 'title': widget.title!,
+        if (widget.episodeLabel != null) 'episodeLabel': widget.episodeLabel!,
+        if (widget.startSeconds != null) 't': '${widget.startSeconds}',
+      };
+      context.pushReplacement(
+          '/watch/${served.provider}/${Uri.encodeComponent(id)}?${Uri(queryParameters: query).query}');
+      return true;
+    } catch (_) {
+      return false; // show the playback error we already have
+    }
+  }
+
+  // ── Preferences, local extras, sleep timer ────────────────
+
+  Future<void> _loadPreferences() async {
+    final notifier = ref.read(appPreferencesProvider.notifier);
+    try {
+      await notifier.loaded.timeout(const Duration(seconds: 3));
+      // Re-read per playback: they may have been changed on the website.
+      if (!_isOffline && ref.read(isSignedInProvider)) await notifier.refresh();
+    } catch (_) {
+      // The cached copy, or the defaults.
+    }
+    if (!mounted) return;
+    _preferences = ref.read(appPreferencesProvider);
+    _autoplayNextCancelled = !_preferences.autoplay;
+    _rate = _preferences.playbackSpeed;
+  }
+
+  Future<void> _applyAudioLanguage() async {
+    final platform = _player.platform;
+    final languages = mpvAudioLanguages(_preferences.audioLanguage);
+    if (platform is! NativePlayer || languages == null) return;
+    try {
+      await platform.setProperty('alang', languages);
+    } catch (err) {
+      debugPrint('[watch] could not set the audio language: $err');
+    }
+  }
+
+  /// mpv has no adaptive switching: it opens the best variant, so both the
+  /// default quality and the automatic cap mean picking one here.
+  void _applyStartQuality(List<VideoTrack> tracks) {
+    if (!_qualityPending) return;
+    final sized = tracks.where((t) => (t.h ?? 0) > 0).toList();
+    if (sized.isEmpty) return; // not listed yet
+    _qualityPending = false;
+    final heights = [for (final t in sized) t.h!];
+    var pick = defaultQualityIndex(heights, _preferences.defaultQuality);
+    final cap = _preferences.maxAutoHeight;
+    if (pick == null && cap != null && heights.any((h) => h > cap)) {
+      pick = defaultQualityIndex(heights, '$cap');
+    }
+    if (pick != null) unawaited(_player.setVideoTrack(sized[pick]));
+  }
+
+  // ── Subtitles ─────────────────────────────────────────────
+
+  List<SubtitleTrack> get _embeddedSubtitles => [
+        for (final t in _player.state.tracks.subtitle)
+          if (t.id != 'no' &&
+              t.id != 'auto' &&
+              !_externalSubtitles.any((s) => s.label == t.title))
+            t,
+      ];
+
+  /// Every choice the menu offers, "Off" first. The label identifies one
+  /// across a reconnect, where the URLs change.
+  List<({String label, SubtitleTrack track})> get _subtitleOptions => [
+        (label: 'Off', track: SubtitleTrack.no()),
+        for (final sub in _externalSubtitles)
+          (
+            label: sub.label,
+            track: SubtitleTrack.uri(sub.url,
+                title: sub.label, language: sub.language),
+          ),
+        for (final t in _embeddedSubtitles)
+          (label: t.title ?? t.language ?? t.id, track: t),
+      ];
+
+  bool _isCurrentSubtitle(({String label, SubtitleTrack track}) option) {
+    final current = _player.state.track.subtitle;
+    if (current.id == 'no') return option.track.id == 'no';
+    return option.track.id == current.id || option.label == current.title;
+  }
+
+  void _chooseSubtitle(({String label, SubtitleTrack track}) option) {
+    _chosenSubtitle = option.track.id == 'no' ? '' : option.label;
+    _subtitlePending = false;
+    unawaited(_player.setSubtitleTrack(option.track));
+  }
+
+  void _applySubtitlePreference() {
+    if (!_subtitlePending || _awaitingExtras) return;
+    final tracks = _player.state.tracks;
+    // "auto" and "no" are always listed; anything more means the file is open.
+    if (tracks.video.length <= 2 && tracks.audio.length <= 2) return;
+    _subtitlePending = false;
+
+    final options = _subtitleOptions;
+    final chosen = _chosenSubtitle;
+    if (chosen == '' || (chosen == null && !_preferences.subtitles)) {
+      unawaited(_player.setSubtitleTrack(SubtitleTrack.no()));
+      return;
+    }
+    if (chosen != null) {
+      for (final option in options) {
+        if (option.label == chosen) {
+          unawaited(_player.setSubtitleTrack(option.track));
+          return;
+        }
+      }
+    }
+    // Files the source announces start on the first one, as on the web; a
+    // track inside the video is left to mpv unless it is the preferred one.
+    final external = _externalSubtitles.isNotEmpty;
+    final tags = external
+        ? [for (final s in _externalSubtitles) s.language ?? s.label]
+        : [for (final t in _embeddedSubtitles) t.language ?? t.title];
+    final index =
+        preferredSubtitleIndex(tags, _preferences, external ? 0 : -1);
+    if (index >= 0) {
+      unawaited(_player.setSubtitleTrack(options[index + 1].track));
+    }
+  }
+
+  /// Subtitles and seek previews of a local title. Best-effort: a library
+  /// file converted before either existed simply has none.
+  Future<void> _loadLocalExtras(int generation) async {
+    final url = _rawStreamUrl;
+    if (!isLocalMediaMaster(url)) return;
+    final client = HttpClient();
+    Future<String?> read(String address) async {
+      try {
+        final request = await client.getUrl(Uri.parse(address));
+        final response = await request.close();
+        if (response.statusCode != 200) return null;
+        return await response.transform(utf8.decoder).join();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    try {
+      final vtt = thumbsUrl(url!);
+      final master = await read(url);
+      final thumbs = await read(vtt);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _externalSubtitles = [
+          ..._externalSubtitles,
+          if (master != null) ...localSubtitles(master, url),
+        ];
+        _awaitingExtras = false;
+        _thumbs = thumbs == null ? const [] : parseThumbsVtt(thumbs, vtt);
+      });
+      _applySubtitlePreference();
+    } finally {
+      client.close();
+    }
+  }
+
+  void _armSleepTimer() {
+    _sleepTimer?.cancel();
+    final at = _sleepAt;
+    if (at == null) return;
+    final left = at.difference(DateTime.now());
+    // A deadline that passed while nothing was playing is just stale.
+    if (left.isNegative) {
+      _sleepAt = null;
+      return;
+    }
+    _sleepTimer = Timer(left, () {
+      _sleepAt = null;
+      unawaited(_player.pause());
+      if (mounted) showToast(context, 'Sleep timer: paused.');
+    });
+  }
+
+  Future<void> _pickSleep() async {
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) {
+        final options = <int, String>{
+          0: 'Off',
+          15: '15 minutes',
+          30: '30 minutes',
+          60: '60 minutes',
+          if (_contentType == 'episode') -1: 'After this episode',
+        };
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final entry in options.entries)
+                ListTile(
+                  autofocus: entry.key == 0,
+                  title: Text(entry.value),
+                  onTap: () => Navigator.of(context).pop(entry.key),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _sleepAfterEpisode = picked == -1;
+      _sleepAt =
+          picked > 0 ? DateTime.now().add(Duration(minutes: picked)) : null;
+      if (picked == 0) _autoplayNextCancelled = !_preferences.autoplay;
+      if (picked == -1) _autoplayNextCancelled = true;
+    });
+    _armSleepTimer();
   }
 
   /// mpv applies [Media.start] via an `on_load` hook, but for network HLS the
@@ -852,6 +1235,20 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // resolved here and needed later, when the user opens the cast sheet.
     _lastSource = source;
 
+    final server = ref.read(currentServerUrlProvider);
+    _externalSubtitles = [
+      for (final s in source.subtitles)
+        if (s.file.isNotEmpty)
+          ExternalSubtitle(
+            url: server == null
+                ? s.file
+                : s.file.startsWith('/')
+                    ? '$server${s.file}'
+                    : proxiedSourceUrl(s.file, server, headers: source.headers),
+            label: s.label,
+          ),
+    ];
+
     // Some extractors return the manifest itself rather than a URL. libmpv
     // can't open a `data:` URI, so it goes to a temp file — the same problem
     // the web player solves with a Blob URL.
@@ -880,13 +1277,28 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   Future<Duration?> _resolveStartPosition() async {
     var start = widget.startSeconds ?? 0;
 
-    if (start == 0 && !_isOffline && ref.read(isSignedInProvider)) {
+    if (start == 0 &&
+        _preferences.resumePlayback &&
+        !_isOffline &&
+        ref.read(isSignedInProvider)) {
       try {
-        final progress = await ref.read(accountApiProvider).progress(
+        final saved = (provider: widget.provider, showId: _historyShowId);
+        var progress = await ref.read(accountApiProvider).progress(
               provider: widget.provider,
               showId: _historyShowId,
               episodeId: _historyEpisodeId,
             );
+        final other = await ref
+            .read(accountApiProvider)
+            .counterpart(widget.provider, _historyShowId);
+        if (other != null) {
+          // The newer of the two sides, already translated to these ids.
+          progress = _contentType == 'movie'
+              ? await _held(ref.listenManual(
+                  movieProgressProvider(saved).future, (_, __) {}))
+              : (await _held(ref.listenManual(
+                  showProgressProvider(saved).future, (_, __) {})))[widget.id];
+        }
         if (progress != null && !progress.completed) {
           start = progress.progressSeconds;
         }
@@ -910,7 +1322,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   void _resetHideControlsTimer() {
     _hideControlsTimer?.cancel();
     if (!_playing) return; // don't hide while paused; nothing to look at.
-    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+    final timeout = _preferences.controlsTimeout;
+    if (timeout == 0) return; // "Always"
+    _hideControlsTimer = Timer(Duration(seconds: timeout), () {
       if (!mounted) return;
       _hideControls();
     });
@@ -945,15 +1359,140 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     }
   }
 
-  /// Shared by the skip buttons and the keyboard shortcuts below, so both
-  /// skip by the same 10s and both count as a manual seek.
+  /// Shared by the skip buttons and the keyboard shortcuts, so both count as
+  /// a manual seek.
   void _seekBy(Duration offset) {
+    _seekTo(_position + offset);
+    final sign = offset.isNegative ? '−' : '+';
+    _afterSeek('$sign${offset.inSeconds.abs()}s');
+  }
+
+  void _seekTo(Duration target) {
     _userSeeked = true;
-    _player.seek(_position + offset);
-    // A keyboard skip should surface the controls the same way a tap does,
-    // even if the shortcut fired while they were hidden.
-    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _player.seek(target < Duration.zero ? Duration.zero : target);
+  }
+
+  /// A keyboard seek surfaces the controls the same way a tap does, unless
+  /// the viewer asked for only the indicator.
+  void _afterSeek(String label) {
+    if (!_controlsVisible) {
+      if (!_preferences.controlsOnSeek) return _showOsd(label);
+      setState(() => _controlsVisible = true);
+    }
     _resetHideControlsTimer();
+  }
+
+  void _showOsd(String text) {
+    _osdTimer?.cancel();
+    setState(() => _osd = text);
+    _osdTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _osd = null);
+    });
+  }
+
+  void _setRate(double rate) {
+    setState(() => _rate = rate);
+    unawaited(_player.setRate(rate));
+    _showOsd(_speedLabel(rate));
+  }
+
+  static String _speedLabel(double rate) => rate == 1
+      ? 'Normal speed'
+      : '${rate.toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '')}×';
+
+  Future<void> _pickSpeed() async {
+    final picked = await showModalBottomSheet<double>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final speed in kSpeedSteps)
+              ListTile(
+                autofocus: speed == _rate,
+                title: Text(_speedLabel(speed)),
+                trailing: speed == _rate ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.of(context).pop(speed),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) _setRate(picked);
+  }
+
+  void _adjustVolume(double delta) {
+    final volume = (_player.state.volume + delta).clamp(0.0, 100.0);
+    _volumeBeforeMute = null;
+    unawaited(_player.setVolume(volume));
+    _showOsd('Volume ${volume.round()}%');
+  }
+
+  void _toggleMute() {
+    final before = _volumeBeforeMute;
+    if (before == null) {
+      _volumeBeforeMute = _player.state.volume;
+      unawaited(_player.setVolume(0));
+      _showOsd('Muted');
+    } else {
+      _volumeBeforeMute = null;
+      unawaited(_player.setVolume(before));
+      _showOsd('Volume ${before.round()}%');
+    }
+  }
+
+  void _cycleSubtitles() {
+    final options = _subtitleOptions;
+    if (options.length < 2) return _showOsd('No subtitles');
+    final next =
+        options[(options.indexWhere(_isCurrentSubtitle) + 1) % options.length];
+    _chooseSubtitle(next);
+    _showOsd('Subtitles: ${next.label}');
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (!_isDesktop) return;
+    final on = !_fullscreen;
+    setState(() => _fullscreen = on);
+    await (on ? defaultEnterNativeFullscreen() : defaultExitNativeFullscreen());
+  }
+
+  void _enterPictureInPicture() {
+    if (_pipSupported) unawaited(PictureInPicture.enter());
+  }
+
+  /// The episode [delta] places from this one, in play order.
+  Future<void> _goEpisode(int delta) async {
+    final showId = widget.showId;
+    if (_isOffline || _contentType != 'episode' || showId == null) return;
+    try {
+      final episodes = await _held(ref.listenManual(
+          flatEpisodesProvider(
+              (provider: widget.provider, showId: showId)).future,
+          (_, __) {}));
+      final index = episodes.indexWhere((e) => e.id == widget.id);
+      final target = index + delta;
+      if (!mounted || index < 0 || target < 0 || target >= episodes.length) {
+        return;
+      }
+      _playEpisode(episodes[target]);
+    } catch (_) {
+      // No episode list: the keys and buttons just do nothing.
+    }
+  }
+
+  Future<void> _pickEpisode() async {
+    final picked = await showModalBottomSheet<Episode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => EpisodeSheet(
+        show: (provider: widget.provider, showId: widget.showId!),
+        currentId: widget.id,
+      ),
+    );
+    if (picked != null && mounted && picked.id != widget.id) {
+      _playEpisode(picked);
+    }
   }
 
   // ── Progress ──────────────────────────────────────────────
@@ -994,7 +1533,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             provider: widget.provider,
             showId: _historyShowId,
             episodeId: _historyEpisodeId,
-            episodeLabel: widget.episodeLabel,
+            episodeLabel: _historyLabel,
             progressSeconds: seconds,
             durationSeconds:
                 _duration.inSeconds > 0 ? _duration.inSeconds : null,
@@ -1030,7 +1569,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         state.episodeId.isNotEmpty ? state.episodeId : _historyEpisodeId;
     final label = state.episodeLabel.isNotEmpty
         ? state.episodeLabel
-        : widget.episodeLabel;
+        : _historyLabel;
 
     try {
       await ref.read(accountApiProvider).saveProgress(
@@ -1062,7 +1601,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         episodeId: widget.id,
       )).future);
       if (next != null && mounted) {
-        _playNextEpisode(next);
+        _playEpisode(next);
         return;
       }
     }
@@ -1073,13 +1612,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   static String _nextEpisodeLabel(Episode episode) {
     final seasonNumber = episode.season?.number;
-    final prefix = seasonNumber != null
-        ? 'S${seasonNumber.toString().padLeft(2, '0')}'
-        : '';
-    return '${prefix}E${episode.number.toString().padLeft(2, '0')}';
+    return episodeCode(seasonNumber, episode.number);
   }
 
-  void _playNextEpisode(Episode next) {
+  void _playEpisode(Episode next) {
     final query = {
       'contentType': 'episode',
       'showId': widget.showId!,
@@ -1194,6 +1730,26 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// `startMs` is always a number, `endMs` stays null to mean "runs to end
   /// of media" — checked in the same priority order as
   /// `SKIP_SEGMENT_LABELS`/`findActiveSkipSegment()` in `watch.js`.
+  /// Intros and recaps only: skipping credits ends the episode, which is the
+  /// autoplay setting's call.
+  void _autoSkip() {
+    final segments = _introSegments;
+    if (!_preferences.autoSkipIntro ||
+        segments == null ||
+        !_resumeConfirmed ||
+        _duration == Duration.zero) {
+      return;
+    }
+    final segment = _findActiveSkipSegment(segments, _position, _duration);
+    if (segment?.type == _insideSegment) return;
+    _insideSegment = segment?.type;
+    if (segment != null &&
+        (segment.type == SkipSegmentType.intro ||
+            segment.type == SkipSegmentType.recap)) {
+      unawaited(_player.seek(segment.end));
+    }
+  }
+
   _ActiveSkipSegment? _findActiveSkipSegment(
       IntroDbMedia data, Duration position, Duration duration) {
     final tMs = position.inMilliseconds;
@@ -1220,8 +1776,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         (segment.type == SkipSegmentType.credits ||
             segment.type == SkipSegmentType.preview);
     if (runsToEndOfMedia) {
-      if (_contentType == 'episode' && nextEpisode != null) {
-        _playNextEpisode(nextEpisode);
+      if (_contentType == 'episode' &&
+          nextEpisode != null &&
+          !_autoplayNextCancelled) {
+        _playEpisode(nextEpisode);
       } else if (_duration > Duration.zero) {
         _player.seek(_duration);
       }
@@ -1262,40 +1820,40 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   }
 
   Future<void> _pickSubtitle() async {
-    final tracks = _player.state.tracks.subtitle;
-    final current = _player.state.track.subtitle;
-
-    final picked = await showModalBottomSheet<SubtitleTrack>(
+    final options = _subtitleOptions;
+    // Only the shown names change: a choice is still identified by its label.
+    final names = trackNames([for (final o in options) o.label]);
+    final picked =
+        await showModalBottomSheet<({String label, SubtitleTrack track})>(
       context: context,
       builder: (context) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
-            ListTile(
-              autofocus: current.id == 'no',
-              title: const Text('Off'),
-              trailing: current.id == 'no' ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.of(context).pop(SubtitleTrack.no()),
-            ),
-            for (final track in tracks)
-              if (track.id != 'no' && track.id != 'auto')
-                ListTile(
-                  autofocus: track.id == current.id,
-                  title: Text(track.title ?? track.language ?? track.id),
-                  trailing:
-                      track.id == current.id ? const Icon(Icons.check) : null,
-                  onTap: () => Navigator.of(context).pop(track),
-                ),
+            for (final (i, option) in options.indexed)
+              ListTile(
+                autofocus: _isCurrentSubtitle(option),
+                title: Text(names[i]),
+                trailing: _isCurrentSubtitle(option)
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.of(context).pop(option),
+              ),
           ],
         ),
       ),
     );
 
-    if (picked != null) await _player.setSubtitleTrack(picked);
+    if (picked != null) _chooseSubtitle(picked);
   }
 
   Future<void> _pickAudioTrack() async {
-    final tracks = _player.state.tracks.audio;
+    final tracks = [
+      for (final t in _player.state.tracks.audio)
+        if (t.id != 'no') t,
+    ];
+    final names = trackNames(
+        [for (final t in tracks) t.title ?? t.language ?? t.id]);
     final current = _player.state.track.audio;
 
     final picked = await showModalBottomSheet<AudioTrack>(
@@ -1304,15 +1862,14 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         child: ListView(
           shrinkWrap: true,
           children: [
-            for (final track in tracks)
-              if (track.id != 'no')
-                ListTile(
-                  autofocus: track.id == current.id,
-                  title: Text(track.title ?? track.language ?? track.id),
-                  trailing:
-                      track.id == current.id ? const Icon(Icons.check) : null,
-                  onTap: () => Navigator.of(context).pop(track),
-                ),
+            for (final (i, track) in tracks.indexed)
+              ListTile(
+                autofocus: track.id == current.id,
+                title: Text(names[i]),
+                trailing:
+                    track.id == current.id ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.of(context).pop(track),
+              ),
           ],
         ),
       ),
@@ -1322,7 +1879,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   }
 
   Future<void> _pickQuality() async {
-    final tracks = _player.state.tracks.video;
+    // mpv's "no" track turns the picture off, which isn't a quality.
+    final tracks = [
+      for (final t in _player.state.tracks.video)
+        if (t.id != 'no') t,
+    ];
     final current = _player.state.track.video;
 
     final picked = await showModalBottomSheet<VideoTrack>(
@@ -1334,7 +1895,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             for (final track in tracks)
               ListTile(
                 autofocus: track.id == current.id,
-                title: Text(track.h != null ? '${track.h}p' : track.id),
+                title: Text(track.h != null
+                    ? '${track.h}p'
+                    : track.id == 'auto'
+                        ? 'Auto'
+                        : track.id),
                 trailing:
                     track.id == current.id ? const Icon(Icons.check) : null,
                 onTap: () => Navigator.of(context).pop(track),
@@ -1646,26 +2211,6 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   // first, so the transport commands keep working no matter which button
   // last had focus.
 
-  Map<ShortcutActivator, Intent> get _playerShortcuts => {
-        const SingleActivator(LogicalKeyboardKey.space):
-            const _PlayPauseIntent(),
-        const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
-            const _PlayPauseIntent(),
-        const SingleActivator(LogicalKeyboardKey.mediaPlay):
-            const _PlayPauseIntent(),
-        const SingleActivator(LogicalKeyboardKey.mediaPause):
-            const _PlayPauseIntent(),
-        const SingleActivator(LogicalKeyboardKey.mediaRewind):
-            const _SeekIntent(Duration(seconds: -10)),
-        const SingleActivator(LogicalKeyboardKey.mediaFastForward):
-            const _SeekIntent(Duration(seconds: 10)),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft):
-            const _SeekIntent(Duration(seconds: -10)),
-        const SingleActivator(LogicalKeyboardKey.arrowRight):
-            const _SeekIntent(Duration(seconds: 10)),
-        const SingleActivator(LogicalKeyboardKey.escape): const _BackIntent(),
-      };
-
   /// Whether the arrow keys should seek rather than move focus.
   ///
   /// On a keyboard they always seek — that's what the `Shortcuts` above are
@@ -1682,17 +2227,75 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   bool get _arrowsSeek => !(_tv && _controlsVisible);
 
   Map<Type, Action<Intent>> get _playerActions => {
-        _PlayPauseIntent: CallbackAction<_PlayPauseIntent>(
-          onInvoke: (_) => _player.playOrPause(),
-        ),
-        _SeekIntent: _ConditionalCallbackAction<_SeekIntent>(
-          isActive: () => _arrowsSeek,
-          onInvoke: (intent) => _seekBy(intent.offset),
-        ),
-        _BackIntent: CallbackAction<_BackIntent>(
-          onInvoke: (_) => context.canPop() ? context.pop() : context.go('/'),
+        PlayerIntent: _ConditionalCallbackAction<PlayerIntent>(
+          isActive: (intent) =>
+              (intent.always || _preferences.keyboardShortcuts) &&
+              (!intent.arrow || _arrowsSeek),
+          onInvoke: _onCommand,
         ),
       };
+
+  void _leave() => context.canPop() ? context.pop() : context.go('/');
+
+  void _onCommand(PlayerIntent intent) {
+    final step = Duration(seconds: _preferences.seekStep);
+    const ten = Duration(seconds: 10);
+    const thirty = Duration(seconds: 30);
+    switch (intent.command) {
+      case PlayerCommand.playPause:
+        unawaited(_player.playOrPause());
+      case PlayerCommand.nextEpisode:
+        unawaited(_goEpisode(1));
+      case PlayerCommand.previousEpisode:
+        unawaited(_goEpisode(-1));
+      case PlayerCommand.skipSegment:
+        final segments = _introSegments;
+        if (segments == null) return;
+        final active = _findActiveSkipSegment(segments, _position, _duration);
+        if (active != null) _skipActiveSegment(active, _nextEpisode);
+      case PlayerCommand.seekBack:
+        _seekBy(-step);
+      case PlayerCommand.seekForward:
+        _seekBy(step);
+      case PlayerCommand.back10:
+        _seekBy(-ten);
+      case PlayerCommand.forward10:
+        _seekBy(ten);
+      case PlayerCommand.back30:
+        _seekBy(-thirty);
+      case PlayerCommand.forward30:
+        _seekBy(thirty);
+      case PlayerCommand.jump:
+        if (_duration == Duration.zero) return;
+        _seekTo(_duration * (intent.tenths / 10));
+        _afterSeek('${intent.tenths * 10}%');
+      case PlayerCommand.volumeUp:
+        _adjustVolume(5);
+      case PlayerCommand.volumeDown:
+        _adjustVolume(-5);
+      case PlayerCommand.mute:
+        _toggleMute();
+      case PlayerCommand.cycleSubtitles:
+        _cycleSubtitles();
+      case PlayerCommand.faster:
+        _setRate(steppedSpeed(_rate, 1));
+      case PlayerCommand.slower:
+        _setRate(steppedSpeed(_rate, -1));
+      case PlayerCommand.normalSpeed:
+        _setRate(1);
+      case PlayerCommand.fullscreen:
+        unawaited(_toggleFullscreen());
+      case PlayerCommand.pictureInPicture:
+        _enterPictureInPicture();
+      case PlayerCommand.stats:
+        setState(() => _showStats = !_showStats);
+      case PlayerCommand.help:
+        unawaited(
+            showShortcutHelp(context, seekStep: _preferences.seekStep));
+      case PlayerCommand.exit:
+        _fullscreen ? unawaited(_toggleFullscreen()) : _leave();
+    }
+  }
 
   /// Keys the remote's transport buttons send. They act on the player
   /// whatever the overlay is doing, so the wake-up handler in [build] must
@@ -1719,7 +2322,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showChrome = _loading || _error != null || _controlsVisible;
+    // The floating window is too small for anything but the picture.
+    final floating = PictureInPicture.active.value;
+    final showChrome =
+        !floating && (_loading || _error != null || _controlsVisible);
 
     // Watched regardless of _autoplayNextCancelled: a cancelled autoplay
     // countdown shouldn't also disable "Skip Credits" jumping to the next
@@ -1734,9 +2340,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           )))
           .value;
     }
+    _nextEpisode = nextEpisode;
     final remaining =
         _duration > Duration.zero ? _duration - _position : Duration.zero;
-    final showNextEpisodePrompt = !_autoplayNextCancelled &&
+    final showNextEpisodePrompt = !floating &&
+        !_autoplayNextCancelled &&
         !_loading &&
         _error == null &&
         nextEpisode != null &&
@@ -1745,7 +2353,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
     // Skip Intro/Recap/Credits/Preview — never shown together with the
     // next-episode prompt (mirrors watch.js's maybeShowSkipSegment()).
-    final activeSkipSegment = !showNextEpisodePrompt &&
+    final activeSkipSegment = !floating &&
+            !showNextEpisodePrompt &&
             !_loading &&
             _error == null &&
             _introSegments != null &&
@@ -1754,7 +2363,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         : null;
 
     return Shortcuts(
-      shortcuts: _playerShortcuts,
+      shortcuts: playerShortcuts(tv: _tv),
       child: Actions(
         actions: _playerActions,
         child: Focus(
@@ -1776,6 +2385,21 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             // is a courtesy, not a reason to eat the press.
             if (_transportKeys.contains(event.logicalKey)) {
               _showControls();
+              return KeyEventResult.ignored;
+            }
+
+            // A seek key with "show controls when skipping" off moves the
+            // playhead and leaves the overlay where it is.
+            final command = playerShortcuts(tv: _tv)
+                .entries
+                .where((e) =>
+                    e.key is SingleActivator &&
+                    (e.key as SingleActivator).trigger == event.logicalKey)
+                .map((e) => e.value.command)
+                .firstOrNull;
+            if (command != null &&
+                isSeekCommand(command) &&
+                !_preferences.controlsOnSeek) {
               return KeyEventResult.ignored;
             }
 
@@ -1801,6 +2425,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     Duration remaining,
     _ActiveSkipSegment? activeSkipSegment,
   ) {
+    final floating = PictureInPicture.active.value;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -1818,9 +2443,34 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                         behavior: HitTestBehavior.opaque,
                         onTap: _toggleControls,
                         child: Video(
-                            controller: _controller, controls: NoVideoControls),
+                          controller: _controller,
+                          controls: NoVideoControls,
+                          subtitleViewConfiguration:
+                              subtitleStyle(_preferences),
+                        ),
                       ),
           ),
+          if (_osd != null)
+            Center(
+              child: IgnorePointer(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child:
+                      Text(_osd!, style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+            ),
+          if (_showStats && !floating && !_loading && _error == null)
+            Positioned(
+              left: 12,
+              top: 72,
+              child: SafeArea(child: StatsOverlay(player: _player)),
+            ),
           // Says out loud what [_handleStreamError] is doing quietly, so a
           // stream that has hiccuped reads as "working on it" rather than as
           // a frozen picture. Never shown alongside the error state: reaching
@@ -1868,7 +2518,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                 ),
               ),
             )
-          else
+          else if (!floating)
             Positioned(top: 0, left: 0, right: 0, child: _topBar()),
           // Outside the controls' fade/hide group on purpose: this should
           // stay up (and tappable) through the auto-hide timer, the same way
@@ -1966,7 +2616,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: () => _playNextEpisode(next),
+                  onPressed: () => _playEpisode(next),
                   icon: const Icon(Icons.play_arrow),
                   label: Text('Play now · ${seconds}s'),
                 ),
@@ -2074,6 +2724,12 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_scrubbing && _thumbs.isNotEmpty)
+                SeekPreview(
+                  cues: _thumbs,
+                  position: _position,
+                  duration: duration,
+                ),
               Row(
                 children: [
                   Text(_formatTime(_position),
@@ -2116,10 +2772,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                 ],
               ),
               FocusTraversalGroup(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                // Wraps rather than scrolls: a portrait phone can't fit them
+                // on one line, and a button off the edge isn't discoverable.
+                child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       IconButton(
                         icon: const Icon(Icons.replay_10, color: Colors.white),
@@ -2142,6 +2799,28 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                         onPressed: () => _seekBy(const Duration(seconds: 10)),
                       ),
                       const SizedBox(width: 12),
+                      if (!_isOffline &&
+                          _contentType == 'episode' &&
+                          widget.showId != null) ...[
+                        IconButton(
+                          icon: const Icon(Icons.skip_previous,
+                              color: Colors.white),
+                          tooltip: 'Previous episode',
+                          onPressed: () => _goEpisode(-1),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.skip_next,
+                              color: Colors.white),
+                          tooltip: 'Next episode',
+                          onPressed: () => _goEpisode(1),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.playlist_play,
+                              color: Colors.white),
+                          tooltip: 'Episodes',
+                          onPressed: _pickEpisode,
+                        ),
+                      ],
                       IconButton(
                         icon: const Icon(Icons.closed_caption_outlined,
                             color: Colors.white),
@@ -2160,6 +2839,53 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                         tooltip: 'Quality',
                         onPressed: _pickQuality,
                       ),
+                      IconButton(
+                        icon: Icon(Icons.speed,
+                            color: _rate == 1 ? Colors.white : Colors.amber),
+                        tooltip: 'Playback speed',
+                        onPressed: _pickSpeed,
+                      ),
+                      IconButton(
+                        icon: Icon(
+                            _sleepAt != null || _sleepAfterEpisode
+                                ? Icons.bedtime
+                                : Icons.bedtime_outlined,
+                            color: Colors.white),
+                        tooltip: 'Sleep timer',
+                        onPressed: _pickSleep,
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.query_stats,
+                            color: _showStats ? Colors.white : Colors.white54),
+                        tooltip: 'Playback stats',
+                        onPressed: () =>
+                            setState(() => _showStats = !_showStats),
+                      ),
+                      if (_pipSupported && !_tv)
+                        IconButton(
+                          icon: const Icon(Icons.picture_in_picture_alt,
+                              color: Colors.white),
+                          tooltip: 'Picture in picture',
+                          onPressed: _enterPictureInPicture,
+                        ),
+                      if (_isDesktop) ...[
+                        IconButton(
+                          icon: Icon(
+                              _fullscreen
+                                  ? Icons.fullscreen_exit
+                                  : Icons.fullscreen,
+                              color: Colors.white),
+                          tooltip: 'Fullscreen',
+                          onPressed: _toggleFullscreen,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.keyboard_outlined,
+                              color: Colors.white),
+                          tooltip: 'Keyboard shortcuts',
+                          onPressed: () => showShortcutHelp(context,
+                              seekStep: _preferences.seekStep),
+                        ),
+                      ],
                       if (!_isOffline && _servers.length > 1)
                         IconButton(
                           icon: const Icon(Icons.dns_outlined,
@@ -2168,7 +2894,6 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                           onPressed: _pickServer,
                         ),
                     ],
-                  ),
                 ),
               ),
             ],
@@ -2177,19 +2902,6 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       ),
     );
   }
-}
-
-class _PlayPauseIntent extends Intent {
-  const _PlayPauseIntent();
-}
-
-class _SeekIntent extends Intent {
-  const _SeekIntent(this.offset);
-  final Duration offset;
-}
-
-class _BackIntent extends Intent {
-  const _BackIntent();
 }
 
 /// The skip segment covering the player's current position, if any — the
@@ -2217,10 +2929,10 @@ class _ActiveSkipSegment {
 class _ConditionalCallbackAction<T extends Intent> extends CallbackAction<T> {
   _ConditionalCallbackAction({required super.onInvoke, required this.isActive});
 
-  final bool Function() isActive;
+  final bool Function(T intent) isActive;
 
   @override
-  bool isEnabled(T intent) => isActive();
+  bool isEnabled(T intent) => isActive(intent);
 }
 
 /// Shown while a reported stream error is being waited out or recovered from
@@ -2269,4 +2981,38 @@ class PlaybackFailure implements Exception, UserFacingError {
 
   @override
   String toString() => message;
+}
+
+/// The account's caption size and style, on media_kit's own defaults.
+SubtitleViewConfiguration subtitleStyle(Preferences prefs) {
+  const base = SubtitleViewConfiguration();
+  var style = base.style.copyWith(
+    fontSize: base.style.fontSize! *
+        const {
+          'small': 0.8,
+          'default': 1.0,
+          'large': 1.3,
+          'xlarge': 1.65,
+        }[prefs.captionSize]!,
+  );
+  switch (prefs.captionStyle) {
+    case 'boxed':
+      style = style.copyWith(backgroundColor: const Color(0xE6000000));
+    case 'yellow':
+      style = style.copyWith(
+          color: const Color(0xFFFFE600),
+          backgroundColor: const Color(0xE6000000));
+    case 'outline':
+      style = style.copyWith(
+        backgroundColor: Colors.transparent,
+        shadows: const [
+          Shadow(offset: Offset(-2, -2)),
+          Shadow(offset: Offset(2, -2)),
+          Shadow(offset: Offset(-2, 2)),
+          Shadow(offset: Offset(2, 2)),
+          Shadow(blurRadius: 6),
+        ],
+      );
+  }
+  return SubtitleViewConfiguration(style: style);
 }

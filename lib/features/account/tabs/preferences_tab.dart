@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/preferences.dart';
 import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
+import '../../../state/preferences_provider.dart';
 import '../account_providers.dart';
 
 /// Per-user preferences — a free-form key/value bag on the server
@@ -20,7 +22,9 @@ class PreferencesTab extends ConsumerWidget {
 
     Future<void> refresh() async {
       ref.invalidate(preferencesProvider);
-      await ref.read(preferencesProvider.future);
+      final values = await ref.read(preferencesProvider.future);
+      // The theme and the player follow without waiting for a restart.
+      await ref.read(appPreferencesProvider.notifier).apply(values);
     }
 
     Future<void> save(String key, Object value) async {
@@ -57,57 +61,143 @@ class PreferencesTab extends ConsumerWidget {
           loading: () => const LoadingState(),
           error: (error, _) => ErrorState(error: error, onRetry: refresh),
           data: (prefs) {
-            if (prefs.isEmpty) {
-              return EmptyState(
-                message: 'No preferences saved on this account.',
-                icon: Icons.tune,
-                action: FilledButton.tonal(
-                  onPressed: () => edit(),
-                  child: const Text('Add one'),
-                ),
-              );
-            }
-
-            final keys = prefs.keys.toList()..sort();
-            return ListView.separated(
-              padding: const EdgeInsets.only(bottom: 96),
-              itemCount: keys.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (context, i) {
-                final key = keys[i];
-                final value = prefs[key];
-                final removeButton = IconButton(
-                  icon: const Icon(Icons.close),
-                  tooltip: 'Remove',
-                  onPressed: () => remove(key),
-                );
-
-                // A boolean is toggled in place — routing it through the text
-                // dialog is what used to save it back as the string "true".
-                if (value is bool) {
-                  return SwitchListTile(
-                    title: Text(key),
-                    value: value,
-                    onChanged: (next) => save(key, next),
-                    secondary: removeButton,
-                  );
-                }
-
-                return ListTile(
-                  title: Text(key),
-                  subtitle: Text(_display(value),
-                      maxLines: 2, overflow: TextOverflow.ellipsis),
-                  onTap: () => edit(key: key, value: value),
-                  trailing: removeButton,
-                );
-              },
+            // The settings the app acts on get real controls; everything else
+            // stays in the generic editor below them.
+            final current = Preferences(prefs);
+            final keys = prefs.keys
+                .where((k) =>
+                    !kPreferenceSpecs.containsKey(k) && k != 'language')
+                .toList()
+              ..sort();
+            final rows = <Widget>[
+              for (final group in kPreferenceGroups.entries) ...[
+                _GroupHeader(group.key),
+                for (final spec in group.value)
+                  if (spec.options == null)
+                    SwitchListTile(
+                      title: Text(spec.label),
+                      subtitle: spec.description == null
+                          ? null
+                          : Text(spec.description!),
+                      value: current.value(spec.key) as bool,
+                      onChanged: (v) => save(spec.key, v),
+                    )
+                  else
+                    _ChoicePreference(
+                      spec: spec,
+                      value: current.value(spec.key),
+                      onChanged: (v) => save(spec.key, v),
+                    ),
+              ],
+              const _GroupHeader('Custom'),
+              for (final key in keys)
+                _customRow(key, prefs[key], save, edit, remove),
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Add custom setting'),
+                onTap: () => edit(),
+              ),
+            ];
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: rows,
             );
           },
         ),
       ),
-      floatingActionButton: FloatingActionButton.small(
-        onPressed: () => edit(),
-        child: const Icon(Icons.add),
+    );
+  }
+}
+
+Widget _customRow(
+  String key,
+  Object? value,
+  Future<void> Function(String, Object) save,
+  Future<void> Function({String? key, Object? value}) edit,
+  Future<void> Function(String) remove,
+) {
+  final removeButton = IconButton(
+    icon: const Icon(Icons.close),
+    tooltip: 'Remove',
+    onPressed: () => remove(key),
+  );
+
+  // A boolean is toggled in place — routing it through the text dialog is
+  // what used to save it back as the string "true".
+  if (value is bool) {
+    return SwitchListTile(
+      title: Text(key),
+      subtitle: _adultDescription(key),
+      value: value,
+      onChanged: (next) => save(key, next),
+      secondary: removeButton,
+    );
+  }
+
+  return ListTile(
+    title: Text(key),
+    subtitle:
+        Text(_display(value), maxLines: 2, overflow: TextOverflow.ellipsis),
+    onTap: () => edit(key: key, value: value),
+    trailing: removeButton,
+  );
+}
+
+/// The web's line under an 18+ switch, derived from the key: which gates exist
+/// is whatever the server's sources declare, so there is no list of them here.
+Widget? _adultDescription(String key) {
+  const prefix = 'adult-';
+  if (!key.startsWith(prefix)) return null;
+  final gate = key.substring(prefix.length);
+  return Text(gate == 'all'
+      ? 'Show every kind of 18+ content'
+      : 'Show 18+ content of type “$gate”');
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Text(title,
+          style: theme.textTheme.titleSmall
+              ?.copyWith(color: theme.colorScheme.primary)),
+    );
+  }
+}
+
+/// A preference with a fixed set of values, stored as the web stores it.
+class _ChoicePreference extends StatelessWidget {
+  const _ChoicePreference({
+    required this.spec,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final PrefSpec spec;
+  final Object value;
+  final ValueChanged<Object> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      title: Text(spec.label),
+      subtitle: spec.description == null ? null : Text(spec.description!),
+      trailing: DropdownButton<Object>(
+        value: value,
+        underline: const SizedBox.shrink(),
+        items: [
+          for (final entry in spec.options!.entries)
+            DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+        ],
+        onChanged: (next) {
+          if (next != null && next != value) onChanged(next);
+        },
       ),
     );
   }

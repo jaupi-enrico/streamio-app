@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../shared/widgets/async_states.dart';
+import '../../state/api_providers.dart';
 import '../../state/auth_providers.dart';
 import 'auth_scaffold.dart';
 
@@ -25,8 +26,22 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _obscure = true;
   String? _error;
 
+  final _invite = TextEditingController();
+
+  /// `open`, `invite` or `closed` — only shapes the form; the server enforces.
+  String _mode = 'open';
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(authApiProvider).registrationMode().then((mode) {
+      if (mounted) setState(() => _mode = mode);
+    });
+  }
+
   @override
   void dispose() {
+    _invite.dispose();
     _displayName.dispose();
     _email.dispose();
     _password.dispose();
@@ -46,6 +61,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             _email.text.trim(),
             _password.text,
             displayName: _displayName.text.trim(),
+            inviteCode: _invite.text.trim(),
           );
       if (!mounted) return;
       showToast(context, 'Account created. Check your email to verify it.');
@@ -65,7 +81,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   Widget build(BuildContext context) {
     return AuthScaffold(
       title: 'Create an account',
-      subtitle: 'Your watchlist, ratings and history follow you across devices.',
+      subtitle: _mode == 'closed'
+          ? 'This server isn\'t taking new accounts.'
+          : 'Your watchlist, ratings and history follow you across devices.',
       error: _error,
       child: Form(
         key: _formKey,
@@ -118,9 +136,41 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   ? 'Use at least 8 characters.'
                   : null,
             ),
+            if (_mode == 'invite') ...[
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _invite,
+                enabled: !_busy,
+                autocorrect: false,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Invite code',
+                  prefixIcon: Icon(Icons.vpn_key_outlined),
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => (value == null || value.trim().isEmpty)
+                    ? 'This server is invite-only.'
+                    : null,
+              ),
+              // A first Google/Discord sign-in creates an account too, so it
+              // has to take the code along.
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () {
+                        final code = _invite.text.trim();
+                        context.go(Uri(path: '/login', queryParameters: {
+                          if (code.isNotEmpty) 'invite': code,
+                          if (widget.redirectTo != null)
+                            'redirect': widget.redirectTo!,
+                        }).toString());
+                      },
+                child: const Text('Use Google or Discord with this code'),
+              ),
+            ],
             const SizedBox(height: 20),
             FilledButton(
-              onPressed: _busy ? null : _submit,
+              onPressed: _busy || _mode == 'closed' ? null : _submit,
               style: FilledButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 16)),
               child: _busy

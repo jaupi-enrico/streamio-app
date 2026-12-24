@@ -69,6 +69,8 @@ The backend half of each is described in `../../web/CLAUDE.md`.
   Never build a URL with `Uri.replace(query: '')` (it emits a trailing `?#` that then prefixes
   every path).
 - **Some sources must be proxied.** See [Playback](playback.md).
+- **A title may be served from a backup source**, under different ids, and its watch progress is
+  shared with the original. See [Accounts and admin](accounts-and-admin.md#backup-sources).
 - **Resolved streams are never cached.** `POST /api/episodes/:id/video` returns signed URLs that
   expire in minutes. Re-resolve per playback attempt; a paused download must re-resolve before
   resuming, because its stored segment URLs are dead.

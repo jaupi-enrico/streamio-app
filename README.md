@@ -14,6 +14,7 @@ Documentation has moved to [`docs/`](docs/README.md):
 
 - [Getting started](docs/getting-started.md)
 - [Architecture](docs/architecture.md)
+- [Accounts and admin](docs/accounts-and-admin.md)
 - [Playback](docs/playback.md)
 - [Offline downloads](docs/offline-downloads.md)
 - [Testing](docs/testing.md)
