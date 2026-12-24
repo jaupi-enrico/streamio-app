@@ -41,22 +41,26 @@ class ProviderPicker extends ConsumerWidget {
               orElse: () => null,
             );
 
-        return SizedBox(
-          height: 44,
-          child: Row(
+        // A wrap, not a scrolling strip: whatever doesn't fit beside the
+        // button moves to the next line instead of being cut off at the edge.
+        return Container(
+          // Full width, or a centring parent (search) would centre the bar.
+          width: double.infinity,
+          padding: padding,
+          child: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Padding(
-                padding: EdgeInsets.only(left: padding.left),
-                child: _SourceButton(families: families, active: active),
-              ),
+              _SourceButton(families: families, active: active),
               if (selected != null && selected.hasLanguageChoice)
-                Expanded(
-                  child: _LanguageChips(
-                    family: selected,
-                    active: active,
-                    padding: EdgeInsets.only(left: 8, right: padding.right),
+                for (final language in selected.languages)
+                  ChoiceChip(
+                    label: Text(language.label),
+                    selected: language.slug == active,
+                    onSelected: (_) => ref
+                        .read(activeProviderNameProvider.notifier)
+                        .setProvider(language.slug),
                   ),
-                ),
             ],
           ),
         );
@@ -123,8 +127,8 @@ class _SourceButtonState extends ConsumerState<_SourceButton> {
         label: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Constrained: a long name must not push the language chips off a
-            // phone-width row.
+            // Constrained: a long name must not take the whole of a phone's
+            // row and push every language chip below it.
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 170),
               child: Text(
@@ -137,41 +141,6 @@ class _SourceButtonState extends ConsumerState<_SourceButton> {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// The selected source's languages, one tap each.
-class _LanguageChips extends ConsumerWidget {
-  const _LanguageChips({
-    required this.family,
-    required this.active,
-    required this.padding,
-  });
-
-  final ProviderFamily family;
-  final String active;
-  final EdgeInsets padding;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: padding,
-      itemCount: family.languages.length,
-      separatorBuilder: (_, __) => const SizedBox(width: 8),
-      itemBuilder: (context, i) {
-        final language = family.languages[i];
-        return Center(
-          child: ChoiceChip(
-            label: Text(language.label),
-            selected: language.slug == active,
-            onSelected: (_) => ref
-                .read(activeProviderNameProvider.notifier)
-                .setProvider(language.slug),
-          ),
-        );
-      },
     );
   }
 }

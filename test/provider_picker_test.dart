@@ -85,6 +85,19 @@ void main() {
     expect(container.read(activeProviderNameProvider), 'livegrid-de');
   });
 
+  testWidgets('no language chip is cut off on a narrow phone', (tester) async {
+    tester.view.physicalSize = const Size(260, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _pump(tester, const ProviderPicker());
+
+    for (final label in ['Italia', 'Deutschland']) {
+      final chip = tester.getRect(find.widgetWithText(ChoiceChip, label));
+      expect(chip.left, greaterThanOrEqualTo(0));
+      expect(chip.right, lessThanOrEqualTo(260));
+    }
+  });
+
   testWidgets('the menu selects another source', (tester) async {
     final container = await _pump(tester, const ProviderPicker());
 
