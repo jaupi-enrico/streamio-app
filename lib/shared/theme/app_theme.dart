@@ -326,6 +326,19 @@ class _FieldBorder extends OutlineInputBorder {
   }) =>
       _FieldBorder(borderSide: borderSide ?? this.borderSide);
 
+  // InputDecorator asks for the label's gap whether or not the label sits on
+  // the edge, and here it doesn't: drop it, or the outline has a hole in it.
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0.0,
+    double gapPercentage = 0.0,
+    TextDirection? textDirection,
+  }) =>
+      super.paint(canvas, rect, textDirection: textDirection);
+
   // The inherited lerps return a plain outline, which would move the label back
   // onto the edge for the length of the focus animation.
   @override
