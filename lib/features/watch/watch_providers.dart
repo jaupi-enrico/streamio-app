@@ -1,6 +1,12 @@
 import '../../core/api/content_api.dart';
 import '../../core/models/models.dart';
 
+typedef ResolvedPlayback = ({
+  List<VideoServer> servers,
+  PlaybackSource source,
+  int serverIndex,
+});
+
 /// Resolves a playable stream: fetch the server list, then resolve one of
 /// them. Deliberately *not* a Riverpod provider — a resolved [PlaybackSource]
 /// is signed and expires in minutes, so it must never be cached. Every
@@ -8,8 +14,7 @@ import '../../core/models/models.dart';
 ///
 /// [fresh] bypasses the *server's* resolve cache too, and belongs only to a
 /// retry after a failure — see [ContentApi.resolveVideo].
-Future<({List<VideoServer> servers, PlaybackSource source, int serverIndex})>
-    resolvePlayback(
+Future<ResolvedPlayback> resolvePlayback(
   ContentApi api,
   String provider,
   String contentId, {
@@ -103,6 +108,21 @@ String proxiedSourceUrl(
   final ref = referer.isEmpty ? '' : 'ref=${Uri.encodeComponent(referer)}&';
   return '$serverBaseUrl/api/cast-proxy?direct=1&$ref'
       'url=${Uri.encodeComponent(url)}';
+}
+
+/// Asks the server's proxy to fetch, in parallel, what libmpv is about to ask
+/// it for one request at a time: the first segment of every rendition, and the
+/// ones at [start]. That chain is most of the time to first frame on a CDN
+/// that paces each segment over a second.
+///
+/// Only for a URL [proxiedSourceUrl] routed through the proxy, and only for
+/// local playback: a Chromecast opens one rendition, so it would be waste. A
+/// server without the feature ignores both parameters.
+String withStartupWarmup(String url, String serverBaseUrl, Duration? start) {
+  final prefix = '$serverBaseUrl/api/cast-proxy?direct=1&';
+  if (!url.startsWith(prefix)) return url;
+  final at = start == null ? '' : 't=${start.inSeconds}&';
+  return '${prefix}warm=1&$at${url.substring(prefix.length)}';
 }
 
 /// The `Referer` a resolver asked for, in whatever case it spelled it.

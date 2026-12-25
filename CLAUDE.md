@@ -315,6 +315,18 @@ budget it protects also had to be widened — media_kit's `network-timeout` defa
 times tighter than the server proxy's own 25s upstream TTFB allowance. See
 [docs/playback.md](docs/playback.md#network-budget-and-stream-recovery).
 
+**Time to first frame is libmpv's request chain, not the resolve.** It opens every rendition one
+request at a time (key, first segment), then fetches at the resume point, and some CDNs pace each
+segment over a second. `withStartupWarmup` (`features/watch/watch_providers.dart`) adds
+`warm=1&t=<start>` to the master's proxy URL so the server fetches those in parallel
+(`../web/services/stream-warmup.service.ts`); an older server ignores both. The stream resolve runs
+beside the preferences/resume lookups in `_load`, and the resume check never seeks while the file
+is still opening. FFmpeg sends `Range: bytes=0-` on every request, playlists included.
+`fetchStartupPlaylists` (`features/watch/startup_playlists.dart`) then takes the playlists and keys
+off libmpv's chain as well: a film's proxied playlist is ~600 KB per rendition, which only the app
+asks for gzipped, so it downloads them together and opens a local copy whose segments still point at
+the server. Any failure returns null and the remote URL plays as before.
+
 **libmpv observes `time-pos` unthrottled** — the position stream fires once per decoded frame, and
 a `setState` per event rebuilds the whole player screen 50 times a second for values that are all
 second-resolution. `_position` is kept exact; the rebuild is gated on the second changing.

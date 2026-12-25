@@ -47,6 +47,7 @@ import 'player_shortcuts.dart';
 import 'room_panel.dart';
 import 'seek_preview.dart';
 import 'stats_overlay.dart';
+import 'startup_playlists.dart';
 import 'watch_providers.dart';
 
 /// The player.
@@ -213,7 +214,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
   List<VideoServer> _servers = const [];
   int _serverIndex = 0;
-  String? _tempManifestPath;
+  /// The manifest file, or folder of playlists, the player was handed.
+  FileSystemEntity? _tempManifest;
 
   /// The un-proxied stream URL from the last resolve. Cast needs the raw one
   /// so it can wrap it in the *absolute* proxy base the receiver requires,
@@ -797,8 +799,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     _player.dispose();
     _screenFocus.dispose();
     _playPauseFocus.dispose();
-    if (_tempManifestPath != null) {
-      File(_tempManifestPath!).delete().ignore();
+    if (_tempManifest != null) {
+      _tempManifest!.delete(recursive: true).ignore();
     }
     if (_isOffline) unawaited(ref.read(localMediaServerProvider).stop());
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -829,6 +831,13 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     }
 
     try {
+      // The stream and the resume point don't depend on each other, and each
+      // is several round trips: resolved side by side, not one after the other.
+      final resolving =
+          _isOffline ? null : _resolveStream(serverIndex ?? _serverIndex, fresh);
+      // Awaited below; until then a failure must not count as unhandled.
+      resolving?.ignore();
+
       await _networkTuning;
       // Before the resume point: whether to resume is one of them.
       await _preferencesLoaded;
@@ -836,12 +845,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       final start = resumeFrom != null
           ? (resumeFrom > const Duration(seconds: 5) ? resumeFrom : null)
           : await _resolveStartPosition();
-      final media = _isOffline
+      final media = resolving == null
           ? await _offlineMedia(start: start)
-          : await _onlineMedia(
-              serverIndex: serverIndex ?? _serverIndex,
-              start: start,
-              fresh: fresh);
+          : await _onlineMedia(await resolving, start: start);
 
       await _applyAudioLanguage();
       _resumeConfirmed = start == null;
@@ -1172,12 +1178,25 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // point with 0 (e.g. the user pausing or backing out right after
     // opening).
     const tolerance = Duration(seconds: 5);
+    const poll = Duration(milliseconds: 250);
+    // A seek discards what is buffered and fetches again, so a second one on
+    // the heels of the first only pushes the picture further away.
+    const reseekEvery = 12; // polls, i.e. 3s
     var settled = 0;
+    var sinceSeek = reseekEvery;
     Duration? previous;
+
+    // Until the duration is known the file is still opening. The position
+    // reads 0 throughout, which is not a resume that failed.
+    while (_player.state.duration == Duration.zero) {
+      await Future.delayed(poll);
+      if (!mounted || generation != _loadGeneration) return;
+      if (_userSeeked) break;
+    }
 
     try {
       for (var attempt = 0; attempt < 80; attempt++) {
-        await Future.delayed(const Duration(milliseconds: 250));
+        await Future.delayed(poll);
         if (!mounted || generation != _loadGeneration) return;
         // A manual seek means the user has chosen their own position; stop
         // dragging them back to the stored one.
@@ -1198,9 +1217,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           continue;
         }
 
+        settled = 0;
+        if (++sinceSeek < reseekEvery) continue;
+        sinceSeek = 0;
         debugPrint(
             '[resume] attempt=$attempt fell back to $position, re-seeking');
-        settled = 0;
         await _player.seek(start);
       }
     } finally {
@@ -1214,18 +1235,18 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     return Media(url, start: start);
   }
 
-  Future<Media> _onlineMedia(
-      {required int serverIndex, Duration? start, bool fresh = false}) async {
-    final result = await resolvePlayback(
-      ref.read(contentApiProvider),
-      widget.provider,
-      widget.id,
-      contentType: _contentType,
-      knownServers: _servers.isEmpty ? null : _servers,
-      serverIndex: serverIndex,
-      fresh: fresh,
-    );
+  Future<ResolvedPlayback> _resolveStream(int serverIndex, bool fresh) =>
+      resolvePlayback(
+        ref.read(contentApiProvider),
+        widget.provider,
+        widget.id,
+        contentType: _contentType,
+        knownServers: _servers.isEmpty ? null : _servers,
+        serverIndex: serverIndex,
+        fresh: fresh,
+      );
 
+  Future<Media> _onlineMedia(ResolvedPlayback result, {Duration? start}) async {
     _servers = result.servers;
     _serverIndex = result.serverIndex;
 
@@ -1257,12 +1278,23 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       final directory = await getTemporaryDirectory();
       final path = '${directory.path}/${const Uuid().v4()}.m3u8';
       await File(path).writeAsString(source.inlineManifest!);
-      _tempManifestPath = path;
+      _tempManifest?.delete(recursive: true).ignore();
+      _tempManifest = File(path);
       uri = path;
     } else {
       final baseUrl = ref.read(currentServerUrlProvider);
       if (baseUrl != null) {
-        uri = proxiedSourceUrl(uri, baseUrl, headers: source.headers);
+        final proxied = proxiedSourceUrl(uri, baseUrl, headers: source.headers);
+        uri = withStartupWarmup(proxied, baseUrl, start);
+        if (uri != proxied) {
+          final parent = await getTemporaryDirectory();
+          final folder = Directory('${parent.path}/${const Uuid().v4()}');
+          uri = await fetchStartupPlaylists(uri, folder) ?? uri;
+          // Left before it was ready: dispose() has already cleaned up.
+          if (!mounted) folder.delete(recursive: true).ignore();
+          _tempManifest?.delete(recursive: true).ignore();
+          _tempManifest = folder;
+        }
       }
     }
 
@@ -1284,14 +1316,15 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         ref.read(isSignedInProvider)) {
       try {
         final saved = (provider: widget.provider, showId: _historyShowId);
-        var progress = await ref.read(accountApiProvider).progress(
-              provider: widget.provider,
-              showId: _historyShowId,
-              episodeId: _historyEpisodeId,
-            );
-        final other = await ref
-            .read(accountApiProvider)
-            .counterpart(widget.provider, _historyShowId);
+        final api = ref.read(accountApiProvider);
+        var (progress, other) = await (
+          api.progress(
+            provider: widget.provider,
+            showId: _historyShowId,
+            episodeId: _historyEpisodeId,
+          ),
+          api.counterpart(widget.provider, _historyShowId),
+        ).wait;
         if (other != null) {
           // The newer of the two sides, already translated to these ids.
           progress = _contentType == 'movie'

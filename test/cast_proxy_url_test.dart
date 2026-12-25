@@ -116,4 +116,32 @@ void main() {
       );
     });
   });
+
+  group('withStartupWarmup', () {
+    const base = 'https://host/streamio';
+    const headers = {'Referer': 'https://player.example/'};
+    final proxied =
+        proxiedSourceUrl('https://cdn.example/m.m3u8?a=1&t=9', base, headers: headers);
+
+    test('adds the flags and leaves the rest of the URL as it was', () {
+      final warm = Uri.parse(
+          withStartupWarmup(proxied, base, const Duration(seconds: 90)));
+      expect(warm.queryParameters, {
+        ...Uri.parse(proxied).queryParameters,
+        'warm': '1',
+        't': '90',
+      });
+    });
+
+    test('no resume point sends no t', () {
+      expect(
+          Uri.parse(withStartupWarmup(proxied, base, null)).queryParameters,
+          isNot(contains('t')));
+    });
+
+    test('a stream played directly is untouched', () {
+      const url = 'https://cdn.example/m.m3u8';
+      expect(withStartupWarmup(url, base, null), url);
+    });
+  });
 }
