@@ -420,6 +420,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     _wireCastAutoLoad();
     _wireCastProgress();
     _armSleepTimer();
+    // The video output has to exist before anything is opened: libmpv drops the
+    // video track of a file that loads without one, and the picture stays black.
+    // Left to the Video widget, `late` created it after the open.
+    _controller;
     _load();
     // Independent of _load(): segments are per-episode, not per-server, so a
     // server retry (_pickServer) must not re-fetch them. Fire-and-forget —
@@ -1383,6 +1387,16 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _controlsVisible) _playPauseFocus.requestFocus();
     });
+  }
+
+  /// Not [_showControls] while they are already up: on a TV that moves focus,
+  /// and this runs for every step of the pointer.
+  void _onMouseMove() {
+    if (_controlsVisible) {
+      _resetHideControlsTimer();
+    } else {
+      _showControls();
+    }
   }
 
   void _toggleControls() {
@@ -2471,7 +2485,12 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // With the controls up, the prompt stacks on top of them: their height
     // varies, and a fixed offset put it over the seek bar.
     final promptInControls = showChrome && !_loading && _error == null;
-    return Scaffold(
+    // A mouse brings the controls up by moving, and its pointer leaves with
+    // them. Touch never hovers, so it still taps.
+    return MouseRegion(
+      cursor: showChrome ? MouseCursor.defer : SystemMouseCursors.none,
+      onHover: (_) => _onMouseMove(),
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         children: [
@@ -2571,6 +2590,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           if (prompt != null && !promptInControls)
             Positioned(right: 16, bottom: 100, child: prompt),
         ],
+      ),
       ),
     );
   }
