@@ -20,7 +20,7 @@ dependencies:
   # Server address + provider choice (the web app's localStorage)
   shared_preferences: ^2.3.2
 
-  # Fonts (Bebas Neue + DM Sans, like the Google Fonts <link> tags)
+  # Fonts (Manrope)
   google_fonts: ^8.2.1
 
   # Cached network images for posters/banners (better than raw Image.network)
@@ -102,7 +102,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/
-    # Bebas Neue + DM Sans, bundled rather than fetched at runtime — see
+    # Manrope, bundled rather than fetched at runtime — see
     # shared/theme/app_theme.dart. google_fonts matches these by filename, so
     # the names are the Google Fonts API's own and must not be changed; the
     # weights are exactly the ones the text theme asks for.

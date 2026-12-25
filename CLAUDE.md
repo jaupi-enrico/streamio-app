@@ -551,11 +551,11 @@ transparent, for Android's adaptive icon; `flutter_launcher_icons` adds a 16% in
 draws the same mark through a `srcIn` tint — the source art is black and would be invisible on the
 dark theme, which only works because the mark is monochrome.
 
-The type — Bebas Neue for display, DM Sans for body, the web app's own pairing — is **bundled, not
+The type — Manrope, told apart by weight — is **bundled, not
 fetched**. `google_fonts` defaults to downloading on first use and caching on device, which renders
 the whole app in Flutter's fallback face on a first launch with no DNS; `main()` sets
 `allowRuntimeFetching = false` and the files live in `assets/google_fonts/`. They are matched **by
-filename** (`DMSans-Medium.ttf` — the Google Fonts API's own naming), so they must not be renamed,
+filename** (`Manrope-Medium.ttf` — the Google Fonts API's own naming), so they must not be renamed,
 and a weight that `AppTheme` asks for and the folder doesn't carry is a font that silently doesn't
 render. `test/fonts_test.dart` guards the filenames; a *new* weight shows up as an "unable to load
 font" line at startup. The OFL text sits next to the fonts and is registered with the

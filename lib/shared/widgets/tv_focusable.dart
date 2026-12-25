@@ -31,6 +31,9 @@ class TvFocusable extends StatefulWidget {
 
 class _TvFocusableState extends State<TvFocusable> {
   bool _focused = false;
+  bool _pressed = false;
+
+  void _setPressed(bool pressed) => setState(() => _pressed = pressed);
 
   void _handleFocusChange(bool focused) {
     setState(() => _focused = focused);
@@ -63,9 +66,16 @@ class _TvFocusableState extends State<TvFocusable> {
       },
       child: GestureDetector(
         onTap: widget.onTap,
+        onTapDown: (_) => _setPressed(true),
+        onTapUp: (_) => _setPressed(false),
+        onTapCancel: () => _setPressed(false),
         onLongPress: widget.onLongPress,
         child: AnimatedScale(
-          scale: _focused ? 1.06 : 1.0,
+          scale: _pressed
+              ? 0.95
+              : _focused
+                  ? 1.06
+                  : 1.0,
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOut,
           child: AnimatedContainer(

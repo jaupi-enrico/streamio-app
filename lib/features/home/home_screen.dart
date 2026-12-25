@@ -58,20 +58,47 @@ class HomeScreen extends ConsumerWidget {
     }
 
     return Scaffold(
+      // The banner runs under the status bar.
       body: SafeArea(
+        top: false,
         bottom: false,
         child: Stack(
           children: [
             _body(context, ref, categoriesAsync, continueAsync, activeProvider,
                 refresh),
+            // The page scrolls under the status bar, so fade it out there to
+            // keep the clock readable over artwork.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: MediaQuery.paddingOf(context).top + 12,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Theme.of(context).scaffoldBackgroundColor,
+                        Theme.of(context)
+                            .scaffoldBackgroundColor
+                            .withValues(alpha: 0),
+                      ],
+                      stops: const [0.5, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
             // Top right, above the hero: the way back to a cast that is
             // already running. It draws nothing unless a receiver is actually
             // playing something, so the corner is empty the rest of the time
             // — see [NowCastingButton].
-            const Positioned(
-              top: 8,
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 8,
               right: 12,
-              child: NowCastingButton(),
+              child: const NowCastingButton(),
             ),
           ],
         ),

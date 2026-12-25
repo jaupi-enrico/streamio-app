@@ -29,7 +29,7 @@ class EpisodeSearchField extends StatelessWidget {
     return TextField(
       onChanged: onChanged,
       decoration: const InputDecoration(
-        hintText: 'Episode number or title',
+        hintText: 'Find an episode',
         prefixIcon: Icon(Icons.search),
         isDense: true,
         border: OutlineInputBorder(),

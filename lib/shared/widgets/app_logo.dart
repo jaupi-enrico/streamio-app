@@ -11,7 +11,7 @@ class AppLogo extends StatelessWidget {
 
   final double size;
 
-  /// Defaults to the theme's accent, matching the STREAMIO wordmark.
+  /// Defaults to the theme's accent, matching the masthead.
   final Color? color;
 
   @override
@@ -20,7 +20,7 @@ class AppLogo extends StatelessWidget {
       'assets/icon/site-icon.png',
       width: size,
       height: size,
-      color: color ?? Theme.of(context).colorScheme.primary,
+      color: color ?? Theme.of(context).colorScheme.onSurface,
       colorBlendMode: BlendMode.srcIn,
       filterQuality: FilterQuality.medium,
       // A missing asset shouldn't take a screen down with it.
@@ -51,13 +51,10 @@ class AppWordmark extends StatelessWidget {
         AppLogo(size: logoSize),
         const SizedBox(height: 10),
         Text(
-          'STREAMIO',
+          'Streamio',
           textAlign: TextAlign.center,
           style: textStyle ??
-              theme.textTheme.headlineMedium?.copyWith(
-                color: theme.colorScheme.primary,
-                letterSpacing: 4,
-              ),
+              theme.textTheme.headlineMedium,
         ),
       ],
     );

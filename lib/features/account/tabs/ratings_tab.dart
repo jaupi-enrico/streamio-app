@@ -8,6 +8,7 @@ import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../../../shared/theme/app_colors.dart';
 
 class RatingsTab extends ConsumerWidget {
   const RatingsTab({super.key});
@@ -92,9 +93,9 @@ class _RatingTile extends ConsumerWidget {
                   imageUrl: display.poster!,
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) =>
-                      Container(color: const Color(0xFF1E2430)),
+                      Container(color: AppColors.raised),
                 )
-              : Container(color: const Color(0xFF1E2430)),
+              : Container(color: AppColors.raised),
         ),
       ),
       title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),

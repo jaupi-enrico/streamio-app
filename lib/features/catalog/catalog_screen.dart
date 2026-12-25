@@ -10,6 +10,7 @@ import '../../shared/widgets/provider_picker.dart';
 import '../../shared/widgets/tv_focusable.dart';
 import '../../state/core_providers.dart';
 import 'catalog_providers.dart';
+import '../../shared/theme/app_colors.dart';
 
 /// `catalog.html` / `catalog.js`: a featured carousel plus one grid per
 /// category, with a genre filter row on top.
@@ -355,10 +356,10 @@ class _ShowGrid extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       sliver: SliverGrid(
         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 140,
-          childAspectRatio: 0.55,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 14,
+          maxCrossAxisExtent: 170,
+          childAspectRatio: 2 / 3,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
         ),
         delegate: SliverChildBuilderDelegate(
           (context, i) => PosterCard(
@@ -392,30 +393,43 @@ class _FeaturedCard extends StatelessWidget {
       width: 260,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: image != null
-                    ? CachedNetworkImage(
-                        imageUrl: image,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        errorWidget: (_, __, ___) =>
-                            Container(color: const Color(0xFF1E2430)),
-                      )
-                    : Container(color: const Color(0xFF1E2430)),
+        borderRadius: BorderRadius.circular(AppRadii.art + 3),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadii.art),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (image != null)
+                CachedNetworkImage(
+                  imageUrl: image,
+                  fit: BoxFit.cover,
+                  errorWidget: (_, __, ___) =>
+                      Container(color: AppColors.raised),
+                )
+              else
+                Container(color: AppColors.raised),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black],
+                    stops: [0.45, 1],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(show.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium),
-          ],
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 10,
+                child: Text(show.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
         ),
       ),
     );

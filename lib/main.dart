@@ -23,7 +23,7 @@ Future<void> main() async {
   // silent network dependency in production.
   GoogleFonts.config.allowRuntimeFetching = false;
   LicenseRegistry.addLicense(() async* {
-    for (final family in ['DMSans', 'BebasNeue']) {
+    for (final family in ['Manrope']) {
       yield LicenseEntryWithLineBreaks(
         ['google_fonts'],
         await rootBundle.loadString('assets/google_fonts/OFL-$family.txt'),

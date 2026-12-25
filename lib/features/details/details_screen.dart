@@ -18,6 +18,7 @@ import '../social/playlist_sheet.dart';
 import '../social/share_sheet.dart';
 import 'details_providers.dart';
 import 'episode_filter.dart';
+import '../../shared/theme/app_colors.dart';
 
 /// `details.html` / `details.js`: artwork, metadata, cast, the library
 /// actions (watchlist / favorite / rating / share / watch party), a per-season
@@ -84,8 +85,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
 
   Future<void> _toggleWatchlist() => _requireSignIn(() async {
         final api = ref.read(accountApiProvider);
-        final inList =
-            ref.read(inWatchlistProvider(_showRef)).value ?? false;
+        final inList = ref.read(inWatchlistProvider(_showRef)).value ?? false;
         final ok = await runGuarded(
           context,
           () => inList
@@ -238,35 +238,43 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                   quality: movie.quality,
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () => _play(
-                          movie.id,
-                          contentType: 'movie',
-                          title: movie.title,
-                          startSeconds: resumeAt,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () => _play(
+                            movie.id,
+                            contentType: 'movie',
+                            title: movie.title,
+                            startSeconds: resumeAt,
+                          ),
+                          icon: const Icon(Icons.play_arrow),
+                          label: Text(resumeAt > 0 ? 'Resume' : 'Play'),
+                          style: FilledButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 14)),
                         ),
-                        icon: const Icon(Icons.play_arrow),
-                        label: Text(resumeAt > 0 ? 'Resume' : 'Play'),
-                        style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14)),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    IconButton.filledTonal(
-                      onPressed: () =>
-                          _download(movie.id, 'movie', movie.title),
-                      icon: const Icon(Icons.download_outlined),
-                      tooltip: 'Download for offline',
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      IconButton.filledTonal(
+                        onPressed: () =>
+                            _download(movie.id, 'movie', movie.title),
+                        icon: const Icon(Icons.download_outlined),
+                        tooltip: 'Download for offline',
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 _actionRow(movie),
                 const SizedBox(height: 16),
-                if (movie.overview != null) Text(movie.overview!),
+                if (movie.overview != null)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Text(movie.overview!),
+                  ),
                 const SizedBox(height: 14),
                 _genreChips(movie.genres),
                 _peopleSection('Cast', movie.cast),
@@ -308,23 +316,30 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                 ),
                 const SizedBox(height: 16),
                 if (next != null)
-                  FilledButton.icon(
-                    onPressed: () => _play(
-                      next.id,
-                      contentType: 'episode',
-                      title: tvShow.title,
-                      episodeLabel: _episodeLabel(next),
-                    ),
-                    icon: const Icon(Icons.play_arrow),
-                    label: Text('Play ${_episodeLabel(next)}'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: FilledButton.icon(
+                      onPressed: () => _play(
+                        next.id,
+                        contentType: 'episode',
+                        title: tvShow.title,
+                        episodeLabel: _episodeLabel(next),
+                      ),
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text('Play ${_episodeLabel(next)}'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
                     ),
                   ),
                 const SizedBox(height: 12),
                 _actionRow(tvShow),
                 const SizedBox(height: 16),
-                if (tvShow.overview != null) Text(tvShow.overview!),
+                if (tvShow.overview != null)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Text(tvShow.overview!),
+                  ),
                 const SizedBox(height: 14),
                 _genreChips(tvShow.genres),
                 if (seasons.isNotEmpty) _episodeTools(selectedSeason!),
@@ -440,43 +455,60 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
   // ── Shared pieces ─────────────────────────────────────────
 
   Widget _header({String? banner, required String title}) {
+    final ground = Theme.of(context).scaffoldBackgroundColor;
     return SliverAppBar(
-      expandedHeight: 280,
+      expandedHeight:
+          (MediaQuery.sizeOf(context).height * 0.62).clamp(300.0, 600.0),
       pinned: true,
-      flexibleSpace: FlexibleSpaceBar(
-        title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        background: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (banner != null)
-              CachedNetworkImage(
-                imageUrl: banner,
-                fit: BoxFit.cover,
-                errorWidget: (_, __, ___) =>
-                    Container(color: const Color(0xFF1E2430)),
-              )
-            else
-              Container(color: const Color(0xFF1E2430)),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  // Dark at the top too, so the back arrow and status bar
-                  // read over a bright banner.
-                  colors: [
-                    Colors.black54,
-                    Colors.transparent,
-                    Colors.transparent,
-                    Colors.black87,
-                  ],
-                  stops: [0, 0.25, 0.4, 1],
+      flexibleSpace: Builder(builder: (context) {
+        // 0 expanded, 1 collapsed: the title starts on the content's margin
+        // and moves clear of the back button as the header closes.
+        final bar = context
+            .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>()!;
+        final closed = ((bar.maxExtent - bar.currentExtent) /
+                (bar.maxExtent - bar.minExtent))
+            .clamp(0.0, 1.0);
+        return FlexibleSpaceBar(
+          expandedTitleScale: 1.6,
+          // Parallax would push the fade out of view and leave a hard edge.
+          collapseMode: CollapseMode.pin,
+          titlePadding:
+              EdgeInsetsDirectional.fromSTEB(16 + 40 * closed, 0, 16, 14),
+          title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          background: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (banner != null)
+                CachedNetworkImage(
+                  imageUrl: banner,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
+                  errorWidget: (_, __, ___) =>
+                      Container(color: AppColors.raised),
+                )
+              else
+                Container(color: AppColors.raised),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    // Dark at the top too, so the back arrow and status bar
+                    // read over a bright banner.
+                    colors: [
+                      Colors.black54,
+                      Colors.transparent,
+                      Colors.transparent,
+                      ground,
+                    ],
+                    stops: const [0, 0.25, 0.5, 1],
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      }),
     );
   }
 
@@ -498,7 +530,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     return Row(
       children: [
         if (rating != null) ...[
-          const Icon(Icons.star, size: 16, color: Color(0xFFE8A33D)),
+          const Icon(Icons.star, size: 16, color: AppColors.star),
           const SizedBox(width: 4),
           Text(rating.toStringAsFixed(1)),
           if (parts.isNotEmpty) const SizedBox(width: 12),
@@ -536,10 +568,8 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
   }
 
   Widget _actionRow(Show show) {
-    final inWatchlist =
-        ref.watch(inWatchlistProvider(_showRef)).value ?? false;
-    final isFavorite =
-        ref.watch(isFavoriteProvider(_showRef)).value ?? false;
+    final inWatchlist = ref.watch(inWatchlistProvider(_showRef)).value ?? false;
+    final isFavorite = ref.watch(isFavoriteProvider(_showRef)).value ?? false;
     final myRating = ref.watch(myRatingProvider(_showRef)).value;
 
     final trailer = switch (show) {
@@ -549,9 +579,10 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     };
 
     return FocusTraversalGroup(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          runSpacing: 4,
           children: [
             // A TV box has no browser to hand it to.
             if (trailer != null && trailer.isNotEmpty && !isTv(context))
@@ -575,8 +606,8 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
             _ActionButton(
               icon: Icons.playlist_add,
               label: 'Playlist',
-              onTap: () => _requireSignIn(() => showPlaylistSheet(
-                  context, widget.provider, widget.showId)),
+              onTap: () => _requireSignIn(() =>
+                  showPlaylistSheet(context, widget.provider, widget.showId)),
             ),
             _ActionButton(
               icon: myRating != null ? Icons.star : Icons.star_border,
@@ -644,7 +675,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                     children: [
                       CircleAvatar(
                         radius: 32,
-                        backgroundColor: const Color(0xFF1E2430),
+                        backgroundColor: AppColors.raised,
                         backgroundImage: person.image != null
                             ? CachedNetworkImageProvider(person.image!)
                             : null,
@@ -713,10 +744,10 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                                       imageUrl: show.poster!,
                                       fit: BoxFit.cover,
                                       width: double.infinity,
-                                      errorWidget: (_, __, ___) => Container(
-                                          color: const Color(0xFF1E2430)),
+                                      errorWidget: (_, __, ___) =>
+                                          Container(color: AppColors.raised),
                                     )
-                                  : Container(color: const Color(0xFF1E2430)),
+                                  : Container(color: AppColors.raised),
                             ),
                           ),
                           const SizedBox(height: 6),
@@ -754,26 +785,42 @@ class _ActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = active
-        ? Theme.of(context).colorScheme.primary
+        ? Theme.of(context).colorScheme.onSurface
         : Theme.of(context).hintColor;
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
+      padding: EdgeInsets.zero,
       child: TvFocusable(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: color),
-              const SizedBox(height: 4),
-              Text(label,
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelSmall
-                      ?.copyWith(color: color)),
-            ],
+        borderRadius: BorderRadius.circular(AppRadii.panel),
+        child: SizedBox(
+          width: 74,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active ? Colors.white : AppColors.raised,
+                  ),
+                  child: Icon(icon, color: active ? Colors.black : color),
+                ),
+                const SizedBox(height: 6),
+                // One line, shrunk if need be: "Watch party" wrapped.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label,
+                      maxLines: 1,
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: color)),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -931,10 +978,10 @@ class _EpisodesSliver extends ConsumerWidget {
                       imageUrl: episode.poster!,
                       fit: BoxFit.cover,
                       errorWidget: (_, __, ___) =>
-                          Container(color: const Color(0xFF1E2430)),
+                          Container(color: AppColors.raised),
                     )
                   : Container(
-                      color: const Color(0xFF1E2430),
+                      color: AppColors.raised,
                       alignment: Alignment.center,
                       child: Text('${episode.number}'),
                     ),

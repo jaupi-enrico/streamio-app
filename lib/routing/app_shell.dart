@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../shared/tv.dart';
 import '../shared/widgets/app_logo.dart';
 import '../state/auth_providers.dart';
+import '../shared/theme/app_colors.dart';
 
 /// Chrome around the five top-level destinations.
 ///
@@ -30,7 +31,8 @@ class AppShell extends ConsumerStatefulWidget {
   /// replaces that bar entirely, so they have to appear there too or they
   /// become unreachable with a remote — there is no other route to them.
   static const _extras = <_Destination>[
-    _Destination('/providers', 'Providers', Icons.video_library_outlined, Icons.video_library),
+    _Destination('/providers', 'Providers', Icons.video_library_outlined,
+        Icons.video_library),
     _Destination('/rooms', 'Parties', Icons.groups_outlined, Icons.groups),
   ];
 
@@ -127,8 +129,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               extras: AppShell._extras,
               selectedIndex: index,
               onSelected: go,
-              onExtraSelected: (i) =>
-                  context.push(AppShell._extras[i].path),
+              onExtraSelected: (i) => context.push(AppShell._extras[i].path),
               focusNodes: _navFocusNodes,
             ),
             Expanded(
@@ -157,20 +158,156 @@ class _AppShellState extends ConsumerState<AppShell> {
       // The bottom bar is a touch affordance on a phone; there's no D-pad
       // case to escape into, so the page keeps the default traversal.
       body: widget.child,
-      // A large system font would wrap the labels; icons carry the meaning.
-      bottomNavigationBar: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1,
-        child: NavigationBar(
-          selectedIndex: index,
-          onDestinationSelected: go,
-          destinations: [
-            for (final destination in AppShell._destinations)
-              NavigationDestination(
-                icon: Icon(destination.icon),
-                selectedIcon: Icon(destination.selectedIcon),
-                label: destination.label,
+      // A floating dock rather than a full-width bar.
+      bottomNavigationBar: _Dock(
+        destinations: AppShell._destinations,
+        selectedIndex: index,
+        onSelected: go,
+      ),
+    );
+  }
+}
+
+/// The phone's navigation: the current destination opens into a pill holding
+/// its icon and name on one line, the others stay icons. Five equal columns
+/// are too narrow for "Downloads" under its icon.
+class _Dock extends StatelessWidget {
+  const _Dock({
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final List<_Destination> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  static const _duration = Duration(milliseconds: 380);
+  static const _curve = Curves.easeInOutCubicEmphasized;
+  static const _openWidth = 136.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final duration =
+        MediaQuery.disableAnimationsOf(context) ? Duration.zero : _duration;
+
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1,
+      child: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        // Without this the bar would take all the height it is offered.
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Material(
+              color: theme.colorScheme.surfaceContainerHighest,
+              shape: const StadiumBorder(),
+              child: Padding(
+                // The same on every side, so the pill never touches the ends.
+                padding: const EdgeInsets.all(8),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final closed = (constraints.maxWidth - _openWidth) /
+                        (destinations.length - 1);
+                    return Row(
+                      children: [
+                        for (var i = 0; i < destinations.length; i++)
+                          AnimatedContainer(
+                            duration: duration,
+                            curve: _curve,
+                            width: i == selectedIndex ? _openWidth : closed,
+                            height: 48,
+                            child: _DockItem(
+                              destination: destinations[i],
+                              selected: i == selectedIndex,
+                              duration: duration,
+                              onTap: () => onSelected(i),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
               ),
-          ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockItem extends StatelessWidget {
+  const _DockItem({
+    required this.destination,
+    required this.selected,
+    required this.duration,
+    required this.onTap,
+  });
+
+  final _Destination destination;
+  final bool selected;
+  final Duration duration;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: destination.label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: selected ? 1 : 0),
+          duration: duration,
+          curve: _Dock._curve,
+          builder: (context, t, _) {
+            final ink = Color.lerp(AppColors.muted, Colors.black, t);
+            return DecoratedBox(
+              decoration: ShapeDecoration(
+                color: Colors.white.withValues(alpha: t.clamp(0, 1)),
+                shape: const StadiumBorder(),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    selected ? destination.selectedIcon : destination.icon,
+                    color: ink,
+                  ),
+                  Flexible(
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: t.clamp(0, 1),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Text(
+                            destination.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.fade,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: ink,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -233,7 +370,7 @@ class _TvNavRail extends StatelessWidget {
     return FocusTraversalGroup(
       child: Container(
         width: 96,
-        color: theme.colorScheme.surface,
+        color: theme.scaffoldBackgroundColor,
         child: SafeArea(
           // Scrollable so a 720p panel (or a large system font) can still
           // reach the last item instead of overflowing it off the bottom.
@@ -319,11 +456,7 @@ class _TvNavRailItemState extends State<_TvNavRailItem> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = _focused
-        ? theme.colorScheme.onPrimary
-        : widget.selected
-            ? theme.colorScheme.primary
-            : theme.hintColor;
+    final color = _focused || widget.selected ? Colors.black : theme.hintColor;
     return FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -341,19 +474,14 @@ class _TvNavRailItemState extends State<_TvNavRailItem> {
           duration: const Duration(milliseconds: 150),
           width: 80,
           padding: const EdgeInsets.symmetric(vertical: 10),
+          // Solid while focused or current: from across a room an outline
+          // is not a legible answer to "what will OK press?".
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _focused ? theme.colorScheme.primary : Colors.transparent,
-              width: 2,
-            ),
-            // Filled solid while focused rather than tinted: from across a
-            // room a 2px outline on a dark rail is not a legible answer to
-            // "which item will the OK button press?".
+            borderRadius: BorderRadius.circular(AppRadii.panel),
             color: _focused
                 ? theme.colorScheme.primary
                 : widget.selected
-                    ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                    ? Colors.white
                     : null,
           ),
           child: Column(
@@ -418,30 +546,40 @@ class _WideNavBar extends ConsumerWidget implements PreferredSizeWidget {
       titleSpacing: 24,
       title: Row(
         children: [
-          const AppLogo(size: 28),
+          const AppLogo(size: 28, color: Colors.white),
           const SizedBox(width: 10),
-          Text(
-            'STREAMIO',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              color: theme.colorScheme.primary,
-              letterSpacing: 3,
-            ),
-          ),
-          const SizedBox(width: 32),
-          for (var i = 0; i < destinations.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: TextButton(
-                focusNode: focusNodes[i],
-                onPressed: () => onSelected(i),
-                style: TextButton.styleFrom(
-                  foregroundColor: i == selectedIndex
-                      ? theme.colorScheme.primary
-                      : theme.textTheme.bodyMedium?.color,
+          Text('Streamio', style: theme.textTheme.titleLarge),
+          Expanded(
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(32),
+                  ),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < destinations.length; i++)
+                        TextButton(
+                          focusNode: focusNodes[i],
+                          onPressed: () => onSelected(i),
+                          style: TextButton.styleFrom(
+                            foregroundColor: i == selectedIndex
+                                ? Colors.black
+                                : Colors.white,
+                            backgroundColor:
+                                i == selectedIndex ? Colors.white : null,
+                          ),
+                          child: Text(destinations[i].label),
+                        ),
+                    ],
+                  ),
                 ),
-                child: Text(destinations[i].label),
               ),
             ),
+          ),
         ],
       ),
       actions: [

@@ -7,6 +7,7 @@ import '../../../core/progress_overlay.dart';
 import '../../../shared/widgets/tv_focusable.dart';
 import '../../../state/core_providers.dart';
 import '../../../state/show_summary_providers.dart';
+import '../../../shared/theme/app_colors.dart';
 
 /// `home.js`'s `#continueRow`: landscape cards with a progress bar, tapping
 /// straight into playback at the stored position.
@@ -30,22 +31,22 @@ class ContinueWatchingRail extends StatelessWidget {
     if (entries.isEmpty) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.only(bottom: 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Text('Continue watching',
                 style: Theme.of(context).textTheme.headlineSmall),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           SizedBox(
-            height: 150,
+            height: 160,
             child: FocusTraversalGroup(
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
                 itemCount: entries.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (context, i) => _ContinueCard(
@@ -120,17 +121,17 @@ class _ContinueCard extends ConsumerWidget {
     );
 
     return SizedBox(
-      width: 210,
+      width: 270,
       child: TvFocusable(
         onTap: () => onResume(entry, display.title),
         onLongPress: onDismiss,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppRadii.art + 3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(AppRadii.art),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -138,60 +139,65 @@ class _ContinueCard extends ConsumerWidget {
                       CachedNetworkImage(
                           imageUrl: display.poster!, fit: BoxFit.cover)
                     else
-                      Container(color: const Color(0xFF1E2430)),
+                      Container(color: AppColors.raised),
                     const DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Colors.black87],
+                          colors: [Colors.transparent, Colors.black],
+                          stops: [0.25, 1],
                         ),
                       ),
-                    ),
-                    const Center(
-                      child: Icon(Icons.play_circle_fill,
-                          size: 40, color: Colors.white70),
                     ),
                     // The rail spans every source, not just the one being
                     // browsed, so each card says where it came from.
                     Positioned(
-                      top: 6,
-                      left: 6,
-                      right: 6,
+                      top: 8,
+                      left: 8,
+                      right: 8,
                       child: _SourceBadge(provider: entry.provider),
                     ),
-                    if (progress != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 3,
-                          backgroundColor: Colors.white24,
-                          valueColor:
-                              AlwaysStoppedAnimation(theme.colorScheme.primary),
-                        ),
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            display.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (entry.episodeLabel != null)
+                            Text(
+                              displayEpisodeLabel(entry.episodeLabel!),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall
+                                  ?.copyWith(color: theme.hintColor),
+                            ),
+                          if (progress != null) ...[
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 4,
+                              borderRadius: BorderRadius.circular(2),
+                              backgroundColor: Colors.white24,
+                              valueColor: AlwaysStoppedAnimation(
+                                  theme.colorScheme.primary),
+                            ),
+                          ],
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              display.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
-            ),
-            if (entry.episodeLabel != null)
-              Text(
-                displayEpisodeLabel(entry.episodeLabel!),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.hintColor),
-              ),
           ],
         ),
       ),

@@ -49,6 +49,7 @@ class ProviderPicker extends ConsumerWidget {
           padding: padding,
           child: Wrap(
             spacing: 8,
+            runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _SourceButton(families: families, active: active),

@@ -19,13 +19,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// google_fonts prints `unable to load font Family-Weight` at startup.
 void main() {
   test('the weights AppTheme asks for are bundled', () {
-    // DM Sans body copy at w400 and w500 (Material 3's title/label weight),
-    // Bebas Neue for display/headline — it ships a single weight, so every
-    // style resolves to Regular.
+    // Manrope only: w400 and w500 for Material 3's text theme, w700 and w800
+    // for headings.
     const expected = <String>[
-      'DMSans-Regular.ttf',
-      'DMSans-Medium.ttf',
-      'BebasNeue-Regular.ttf',
+      'Manrope-Regular.ttf',
+      'Manrope-Medium.ttf',
+      'Manrope-Bold.ttf',
+      'Manrope-ExtraBold.ttf',
     ];
 
     final present = Directory('assets/google_fonts')
@@ -36,6 +36,6 @@ void main() {
     expect(present, containsAll(expected));
     // The OFL text is bundled too — main() feeds it to the LicenseRegistry, and
     // rootBundle.loadString throws at startup if it isn't there.
-    expect(present, containsAll(['OFL-DMSans.txt', 'OFL-BebasNeue.txt']));
+    expect(present, contains('OFL-Manrope.txt'));
   });
 }

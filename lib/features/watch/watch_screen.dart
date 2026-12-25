@@ -362,6 +362,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// The skip segment the playhead is in, so an automatic skip fires on
   /// entering it and not on every tick.
   SkipSegmentType? _insideSegment;
+  final _promptKey = GlobalKey();
 
   /// A short-lived indicator for keys that change something without raising
   /// the overlay.
@@ -2426,6 +2427,17 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     _ActiveSkipSegment? activeSkipSegment,
   ) {
     final floating = PictureInPicture.active.value;
+    // showNextEpisodePrompt is only true when nextEpisode is non-null (see
+    // build()), but that promotion doesn't cross the call into this method,
+    // hence the `!`.
+    final Widget? prompt = showNextEpisodePrompt
+        ? _nextEpisodePrompt(nextEpisode!, remaining)
+        : activeSkipSegment != null
+            ? _skipSegmentPrompt(activeSkipSegment, nextEpisode)
+            : null;
+    // With the controls up, the prompt stacks on top of them: their height
+    // varies, and a fixed offset put it over the seek bar.
+    final promptInControls = showChrome && !_loading && _error == null;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -2508,7 +2520,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                       duration: const Duration(milliseconds: 200),
                       child: Stack(
                         children: [
-                          _controlsOverlay(),
+                          _controlsOverlay(promptInControls ? prompt : null),
                           Positioned(
                               top: 0, left: 0, right: 0, child: _topBar()),
                         ],
@@ -2520,39 +2532,32 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             )
           else if (!floating)
             Positioned(top: 0, left: 0, right: 0, child: _topBar()),
-          // Outside the controls' fade/hide group on purpose: this should
-          // stay up (and tappable) through the auto-hide timer, the same way
+          // Outside the controls' fade/hide group once they are hidden: this
+          // stays up (and tappable) through the auto-hide timer, the same way
           // Netflix's own prompt does.
-          // showNextEpisodePrompt is only true when nextEpisode is non-null
-          // (see build()), but that promotion doesn't cross the call into
-          // this method, hence the `!`.
-          if (showNextEpisodePrompt)
-            _nextEpisodePrompt(nextEpisode!, remaining)
-          else if (activeSkipSegment != null)
-            _skipSegmentPrompt(activeSkipSegment, nextEpisode),
+          if (prompt != null && !promptInControls)
+            Positioned(right: 16, bottom: 100, child: prompt),
         ],
       ),
     );
   }
 
   Widget _skipSegmentPrompt(_ActiveSkipSegment segment, Episode? nextEpisode) {
-    return Positioned(
-      right: 16,
-      bottom: 100,
-      child: Material(
-        color: Colors.transparent,
-        child: OutlinedButton(
-          onPressed: () => _skipActiveSegment(segment, nextEpisode),
-          style: OutlinedButton.styleFrom(
-            backgroundColor: const Color(0xE61A1A1A),
-            foregroundColor: Colors.white,
-            side: const BorderSide(color: Colors.white24),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          ),
-          child: Text(
-            _skipSegmentLabels[segment.type] ?? 'Skip',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
+    return Material(
+      // Keeps focus when it moves in or out of the controls.
+      key: _promptKey,
+      color: Colors.transparent,
+      child: OutlinedButton(
+        onPressed: () => _skipActiveSegment(segment, nextEpisode),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: const Color(0xE61A1A1A),
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: Colors.white24),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        ),
+        child: Text(
+          _skipSegmentLabels[segment.type] ?? 'Skip',
+          style: const TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
     );
@@ -2561,68 +2566,66 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   Widget _nextEpisodePrompt(Episode next, Duration remaining) {
     final seconds =
         remaining.inSeconds.clamp(0, _nextEpisodeThreshold.inSeconds);
-    return Positioned(
-      right: 16,
-      bottom: 100,
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          width: 260,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xE61A1A1A),
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: const [
-              BoxShadow(
-                  color: Colors.black54, blurRadius: 12, offset: Offset(0, 4)),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Next: ${_nextEpisodeLabel(next)}',
-                      style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w600),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+    return Material(
+      // Keeps focus when it moves in or out of the controls.
+      key: _promptKey,
+      color: Colors.transparent,
+      child: Container(
+        width: 260,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xE61A1A1A),
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: const [
+            BoxShadow(
+                color: Colors.black54, blurRadius: 12, offset: Offset(0, 4)),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Next: ${_nextEpisodeLabel(next)}',
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close,
-                        color: Colors.white70, size: 18),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    tooltip: 'Cancel',
-                    onPressed: () =>
-                        setState(() => _autoplayNextCancelled = true),
-                  ),
-                ],
-              ),
-              if (next.title != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  next.title!,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close,
+                      color: Colors.white70, size: 18),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'Cancel',
+                  onPressed: () =>
+                      setState(() => _autoplayNextCancelled = true),
                 ),
               ],
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () => _playEpisode(next),
-                  icon: const Icon(Icons.play_arrow),
-                  label: Text('Play now · ${seconds}s'),
-                ),
+            ),
+            if (next.title != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                next.title!,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
-          ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => _playEpisode(next),
+                icon: const Icon(Icons.play_arrow),
+                label: Text('Play now · ${seconds}s'),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -2700,7 +2703,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     );
   }
 
-  Widget _controlsOverlay() {
+  Widget _controlsOverlay(Widget? prompt) {
     final duration = _duration.inMilliseconds > 0 ? _duration : Duration.zero;
     final maxMs = duration.inMilliseconds.toDouble();
     final valueMs =
@@ -2724,6 +2727,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (prompt != null)
+                Align(alignment: Alignment.centerRight, child: prompt),
               if (_scrubbing && _thumbs.isNotEmpty)
                 SeekPreview(
                   cues: _thumbs,

@@ -12,6 +12,7 @@ import '../account_providers.dart';
 import '../library_filters.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
+import '../../../shared/theme/app_colors.dart';
 
 enum LibraryKind { watchlist, favorites }
 
@@ -201,10 +202,10 @@ class _LibraryTile extends ConsumerWidget {
                   imageUrl: display.poster!,
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) =>
-                      Container(color: const Color(0xFF1E2430)),
+                      Container(color: AppColors.raised),
                 )
               : Container(
-                  color: const Color(0xFF1E2430),
+                  color: AppColors.raised,
                   child: const Icon(Icons.movie_outlined,
                       color: Colors.white24, size: 18),
                 ),

@@ -12,6 +12,7 @@ import '../account_providers.dart';
 import '../library_filters.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
+import '../../../shared/theme/app_colors.dart';
 
 /// Watch history, with the same per-entry and clear-all deletes the web
 /// account page has.
@@ -263,9 +264,9 @@ class _HistoryTile extends ConsumerWidget {
                   imageUrl: display.poster!,
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) =>
-                      Container(color: const Color(0xFF1E2430)),
+                      Container(color: AppColors.raised),
                 )
-              : Container(color: const Color(0xFF1E2430)),
+              : Container(color: AppColors.raised),
         ),
       ),
       title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),

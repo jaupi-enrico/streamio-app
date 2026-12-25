@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/models/models.dart';
 import 'hero_watchlist_button.dart';
+import '../../../shared/theme/app_colors.dart';
 
 /// Mirrors home.js's `buildHero()` / dots / `setInterval` auto-advance.
 class HeroCarousel extends StatefulWidget {
@@ -118,25 +120,53 @@ class _HeroCarouselState extends State<HeroCarousel> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
 
-    return Stack(
-      children: [
-        _carousel(context),
-        Positioned(
-          right: 16,
-          bottom: 28,
-          child: HeroWatchlistButton(
-            focusNode: _saveNode,
-            provider: widget.provider,
-            showId: widget.items[_index.clamp(0, widget.items.length - 1)].id,
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 700;
+    final height = (size.height * (wide ? 0.74 : 0.68)).clamp(340.0, 640.0);
+    final current = widget.items[_index.clamp(0, widget.items.length - 1)];
+
+    return SizedBox(
+      height: height,
+      child: Stack(
+        children: [
+          _carousel(context, wide),
+          Positioned(
+            left: wide ? 48 : 20,
+            right: wide ? null : 20,
+            bottom: wide ? 28 : 30,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                // Lit while the banner holds focus; OK on the banner is what
+                // presses it, so it takes no focus of its own.
+                ExcludeFocus(
+                  child: FilledButton.icon(
+                    style: _focused
+                        ? FilledButton.styleFrom(
+                            backgroundColor:
+                                Theme.of(context).colorScheme.primary)
+                        : null,
+                    onPressed: () => widget.onTap(current),
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    iconAlignment: IconAlignment.end,
+                    label: const Text('View title'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                HeroWatchlistButton(
+                  focusNode: _saveNode,
+                  provider: widget.provider,
+                  showId: current.id,
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _carousel(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-
+  Widget _carousel(BuildContext context, bool wide) {
     return Shortcuts(
       shortcuts: _carouselShortcuts,
       child: Actions(
@@ -144,99 +174,149 @@ class _HeroCarouselState extends State<HeroCarousel> {
         child: Focus(
           focusNode: _carouselNode,
           onFocusChange: _handleFocusChange,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: _focused ? primary : Colors.transparent,
-                width: 3,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              PageView.builder(
+                controller: _controller,
+                itemCount: widget.items.length,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (context, i) {
+                  final show = widget.items[i];
+                  return GestureDetector(
+                    onTap: () => widget.onTap(show),
+                    child: _HeroSlide(show: show, wide: wide),
+                  );
+                },
               ),
-            ),
-            child: SizedBox(
-              height: 420,
-              child: Stack(
-                children: [
-                  PageView.builder(
-                    controller: _controller,
-                    itemCount: widget.items.length,
-                    onPageChanged: (i) => setState(() => _index = i),
-                    itemBuilder: (context, i) {
-                      final show = widget.items[i];
-                      return GestureDetector(
-                        onTap: () => widget.onTap(show),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (show.poster != null)
-                              CachedNetworkImage(
-                                  imageUrl: show.poster!, fit: BoxFit.cover)
-                            else
-                              Container(color: const Color(0xFF1E2430)),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Theme.of(context)
-                                        .scaffoldBackgroundColor
-                                        .withValues(alpha: 0.95),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              left: 20,
-                              // Clear of the watchlist button.
-                              right: 76,
-                              bottom: 28,
-                              child: Text(
-                                show.title,
-                                style: Theme.of(context).textTheme.displaySmall,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
+              Positioned(
+                bottom: wide ? 40 : 10,
+                left: wide ? null : 0,
+                right: wide ? 32 : 0,
+                width: wide ? 260 : null,
+                // `items` is a whole provider category, so the marks can be
+                // wider than the space: scaleDown only acts when they are.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: wide ? Alignment.centerRight : Alignment.center,
+                  child: Row(
+                    children: List.generate(widget.items.length, (i) {
+                      final active = i == _index;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        width: active ? 22 : 8,
+                        height: 3,
+                        color: active ? Colors.white : Colors.white30,
                       );
-                    },
+                    }),
                   ),
-                  Positioned(
-                    bottom: 12,
-                    left: 0,
-                    right: 0,
-                    // One dot per item, and `items` is a whole provider
-                    // category — 60+ titles on some sources, which is wider
-                    // than the screen and overflowed the row. scaleDown only
-                    // acts when the dots genuinely don't fit, so the common
-                    // case (a handful of featured titles) is unchanged.
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(widget.items.length, (i) {
-                          final active = i == _index;
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            width: active ? 18 : 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: active ? Colors.white : Colors.white38,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          );
-                        }),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// One banner. A phone is close to a poster's shape, so the poster fills it.
+/// A wide screen is not: it takes the title's banner, and without one shows
+/// the whole poster to the side of an enlargement of itself.
+class _HeroSlide extends StatelessWidget {
+  const _HeroSlide({required this.show, required this.wide});
+
+  final Show show;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ground = theme.scaffoldBackgroundColor;
+    final banner = switch (show) {
+      Movie(:final banner) => banner,
+      TvShow(:final banner) => banner,
+      _ => null,
+    };
+    final poster = show.poster;
+    final beside = wide && banner == null && poster != null;
+    final url = wide ? banner ?? poster : poster ?? banner;
+
+    Widget art(String source, {int? cacheWidth}) => CachedNetworkImage(
+          imageUrl: source,
+          fit: BoxFit.cover,
+          alignment: Alignment.topCenter,
+          memCacheWidth: cacheWidth,
+          errorWidget: (_, __, ___) =>
+              const ColoredBox(color: AppColors.raised),
+        );
+
+    Widget fade(Alignment from, Alignment to, List<Color> colors,
+            List<double> stops) =>
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+                begin: from, end: to, colors: colors, stops: stops),
+          ),
+        );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (url == null)
+          const ColoredBox(color: AppColors.raised)
+        else if (beside)
+          RepaintBoundary(
+            child: ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                    sigmaX: 40, sigmaY: 40, tileMode: TileMode.clamp),
+                child: art(url, cacheWidth: 64),
+              ),
+            ),
+          )
+        else
+          art(url),
+        fade(
+            Alignment.topCenter,
+            Alignment.bottomCenter,
+            [Colors.transparent, ground.withValues(alpha: 0.72), ground],
+            const [0.4, 0.74, 1]),
+        if (wide)
+          fade(
+              Alignment.centerLeft,
+              Alignment.centerRight,
+              [ground.withValues(alpha: 0.85), Colors.transparent],
+              const [0, 0.65]),
+        if (beside)
+          Positioned(
+            right: 48,
+            top: 32,
+            bottom: 76,
+            child: AspectRatio(
+              aspectRatio: 2 / 3,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadii.panel),
+                child: art(poster),
+              ),
+            ),
+          ),
+        Positioned(
+          left: wide ? 48 : 24,
+          right: wide ? MediaQuery.sizeOf(context).width * 0.4 : 24,
+          bottom: wide ? 92 : 92,
+          child: Text(
+            show.title,
+            textAlign: wide ? TextAlign.left : TextAlign.center,
+            style: wide
+                ? theme.textTheme.displayLarge
+                : theme.textTheme.displaySmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 }

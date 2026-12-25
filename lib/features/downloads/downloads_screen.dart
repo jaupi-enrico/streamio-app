@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/db/app_database.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../state/download_providers.dart';
+import '../../shared/theme/app_colors.dart';
 
 /// The offline library: what's downloading now, and what's ready to watch
 /// with no network at all.
@@ -208,10 +209,10 @@ class _DownloadTile extends ConsumerWidget {
                   imageUrl: row.poster!,
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) =>
-                      Container(color: const Color(0xFF1E2430)),
+                      Container(color: AppColors.raised),
                 )
               : Container(
-                  color: const Color(0xFF1E2430),
+                  color: AppColors.raised,
                   child: const Icon(Icons.movie_outlined, color: Colors.white24),
                 ),
         ),

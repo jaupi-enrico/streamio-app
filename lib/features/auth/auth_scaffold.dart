@@ -45,17 +45,17 @@ class AuthScaffold extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const AppWordmark(logoSize: 48),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: AppLogo(size: 44),
+                  ),
                   const SizedBox(height: 28),
-                  Text(title,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall),
+                  Text(title, style: theme.textTheme.displaySmall),
                   if (subtitle != null) ...[
                     const SizedBox(height: 6),
                     Text(
                       subtitle!,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.hintColor),
                     ),
                   ],
                   if (error != null) ...[

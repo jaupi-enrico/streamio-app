@@ -24,6 +24,7 @@ import '../features/watch/watch_screen.dart';
 import '../state/auth_providers.dart';
 import '../state/server_config_provider.dart';
 import 'app_shell.dart';
+import '../shared/theme/fade_through.dart';
 
 /// The only routes reachable without a session. Everything else — browsing,
 /// details, playback, downloads — requires a signed-in user.
@@ -52,6 +53,20 @@ const _signedOutOnlyPrefixes = <String>['/login', '/register', '/tv-login'];
 /// re-evaluation). Draw the overlay into your own subtree instead.
 final rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
+
+/// A destination of the tabbed shell. Switching between them fades the new one
+/// in while it settles, rather than sliding it over like a page on top.
+GoRoute _tab(String path, Widget Function(GoRouterState state) build) => GoRoute(
+      path: path,
+      pageBuilder: (context, state) => CustomTransitionPage<void>(
+        key: state.pageKey,
+        transitionDuration: const Duration(milliseconds: 320),
+        reverseTransitionDuration: const Duration(milliseconds: 320),
+        child: build(state),
+        transitionsBuilder: (context, animation, _, child) =>
+            fadeThrough(context, animation, child),
+      ),
+    );
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refresh = _RouterRefresh(ref);
@@ -176,22 +191,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         navigatorKey: _shellNavigatorKey,
         builder: (context, state, child) => AppShell(child: child),
         routes: [
-          GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
-          GoRoute(
-            path: '/catalog',
-            builder: (context, state) => CatalogScreen(
+          _tab('/', (state) => const HomeScreen()),
+          _tab(
+            '/catalog',
+            (state) => CatalogScreen(
               initialGenreId: state.uri.queryParameters['genre'],
             ),
           ),
-          GoRoute(
-            path: '/search',
-            builder: (context, state) =>
-                SearchScreen(initialQuery: state.uri.queryParameters['q']),
+          _tab(
+            '/search',
+            (state) => SearchScreen(initialQuery: state.uri.queryParameters['q']),
           ),
-          GoRoute(path: '/downloads', builder: (context, state) => const DownloadsScreen()),
-          GoRoute(
-            path: '/account',
-            builder: (context, state) =>
+          _tab('/downloads', (state) => const DownloadsScreen()),
+          _tab(
+            '/account',
+            (state) =>
                 AccountScreen(initialTab: state.uri.queryParameters['tab']),
           ),
         ],
