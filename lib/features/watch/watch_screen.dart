@@ -33,6 +33,7 @@ import '../../state/server_config_provider.dart';
 import '../../state/cast_providers.dart';
 import '../../core/cast/cast_service.dart'
     show CastEpisodeRef, CastPayload, CastService, CastState, CastSubtitle;
+import '../account/account_providers.dart' show historyProvider;
 import '../details/details_providers.dart'
     show
         flatEpisodesProvider,
@@ -40,6 +41,7 @@ import '../details/details_providers.dart'
         nextEpisodeProvider,
         showDetailsProvider,
         showProgressProvider;
+import '../home/home_providers.dart' show continueWatchingProvider;
 import '../social/share_sheet.dart';
 import 'cast_control_panel.dart';
 import 'cast_sheet.dart';
@@ -232,6 +234,17 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   Timer? _progressTimer;
   int _lastSavedSeconds = -1;
 
+  /// Where the title was marked as finished. A plain save from there on would
+  /// put it back among the unfinished ones.
+  int? _completedAtSeconds;
+
+  /// Saves go out one at a time, so an older position can't land last.
+  Future<void> _saves = Future.value();
+
+  /// For [_saveProgress], which also runs from dispose(), where `ref` throws.
+  late final ProviderContainer _container =
+      ProviderScope.containerOf(context, listen: false);
+
   /// Progress written from the receiver's `STATE`, tracked separately from
   /// [_lastSavedSeconds]: while casting, the local player is paused and its
   /// position is frozen, so the two counters describe different playbacks and
@@ -273,6 +286,10 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// [didChangeDependencies] because several of the key handlers below need
   /// the answer outside a build.
   bool _tv = false;
+
+  /// Whether a menu is open over the player. Hiding the controls moves focus,
+  /// which would take it from the menu and leave a remote unable to pick.
+  bool _covered = false;
 
   /// Holds focus whenever the overlay is hidden — with the controls
   /// focus-excluded there is nothing else on this screen that can, and a
@@ -426,6 +443,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       unawaited(_player.pause());
       unawaited(_saveProgress());
     });
+    _container; // looked up while there is a context to do it with
     _wirePlayerStreams();
     PictureInPicture.active.addListener(_onPictureInPicture);
     PictureInPicture.onClosed = () => unawaited(_player.pause());
@@ -538,6 +556,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _tv = isTv(context);
+    // Runs again when a menu opens or closes over the player.
+    _covered = !(ModalRoute.of(context)?.isCurrent ?? true);
+    _resetHideControlsTimer();
   }
 
   void _onPictureInPicture() {
@@ -802,7 +823,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   void dispose() {
     // Fire-and-forget: the widget is going away, but the last position is
     // worth persisting.
-    unawaited(_saveProgress());
+    unawaited(_saveOnExit());
     _lifecycle.dispose();
     _progressTimer?.cancel();
     _hideControlsTimer?.cancel();
@@ -1401,6 +1422,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   void _resetHideControlsTimer() {
     _hideControlsTimer?.cancel();
     if (!_playing) return; // don't hide while paused; nothing to look at.
+    if (_covered) return; // restarted when the menu closes
     final timeout = _preferences.controlsTimeout;
     if (timeout == 0) return; // "Always"
     _hideControlsTimer = Timer(Duration(seconds: timeout), () {
@@ -1442,7 +1464,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // One frame later: the buttons are only un-excluded once this setState
     // has been laid out.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _controlsVisible) _playPauseFocus.requestFocus();
+      if (mounted && _controlsVisible && !_covered) {
+        _playPauseFocus.requestFocus();
+      }
     });
   }
 
@@ -1615,13 +1639,18 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
 
     final seconds = _position.inSeconds;
     if (seconds <= 0) return;
-    if (!completed && seconds == _lastSavedSeconds) return;
+    if (!completed) {
+      if (seconds == _lastSavedSeconds) return;
+      final end = _completedAtSeconds;
+      if (end != null && seconds >= end - 5) return;
+    }
     _lastSavedSeconds = seconds;
+    _completedAtSeconds = completed ? seconds : null;
 
     // Offline playback keeps progress on the local row and flags it for the
     // next sync, so an airplane-mode session isn't lost.
     if (_isOffline) {
-      await ref.read(appDatabaseProvider).updateDownload(
+      await _container.read(appDatabaseProvider).updateDownload(
             widget.downloadId!,
             DownloadsCompanion(
               progressSeconds: Value(seconds),
@@ -1631,21 +1660,52 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       return;
     }
 
-    if (!ref.read(isSignedInProvider)) return;
+    if (!_container.read(isSignedInProvider)) return;
 
+    // Everything is read here, before any await: on the way out the widget is
+    // gone by the time an earlier save has finished.
+    final api = _container.read(accountApiProvider);
+    final provider = widget.provider;
+    final showId = _historyShowId;
+    final episodeId = _historyEpisodeId;
+    final episodeLabel = _historyLabel;
+    final duration = _duration.inSeconds > 0 ? _duration.inSeconds : null;
+    await (_saves = _saves.then((_) async {
+      try {
+        await api.saveProgress(
+          provider: provider,
+          showId: showId,
+          episodeId: episodeId,
+          episodeLabel: episodeLabel,
+          progressSeconds: seconds,
+          durationSeconds: duration,
+          completed: completed,
+        );
+      } catch (_) {
+        // Progress is best-effort; a failed save must not interrupt playback.
+      }
+    }));
+  }
+
+  /// The last save, then a refresh of the screens underneath. They pass their
+  /// own copy of the position to the player: left stale, reopening the title
+  /// jumped back and then saved that older position over the newer one.
+  Future<void> _saveOnExit() async {
+    final container = _container;
+    final offline = _isOffline;
     try {
-      await ref.read(accountApiProvider).saveProgress(
-            provider: widget.provider,
-            showId: _historyShowId,
-            episodeId: _historyEpisodeId,
-            episodeLabel: _historyLabel,
-            progressSeconds: seconds,
-            durationSeconds:
-                _duration.inSeconds > 0 ? _duration.inSeconds : null,
-            completed: completed,
-          );
+      final saving = _saveProgress();
+      final pending = _saves;
+      await saving;
+      await pending;
+      if (offline) return;
+      container
+        ..invalidate(continueWatchingProvider)
+        ..invalidate(showProgressProvider)
+        ..invalidate(movieProgressProvider)
+        ..invalidate(historyProvider);
     } catch (_) {
-      // Progress is best-effort; a failed save must not interrupt playback.
+      // The app itself is shutting down.
     }
   }
 
