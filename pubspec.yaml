@@ -1,7 +1,7 @@
 name: streamio
 description: Streamio
 publish_to: "none"
-version: 1.9.0+29
+version: 2.0.0+30
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
