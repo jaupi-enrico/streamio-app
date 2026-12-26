@@ -3,11 +3,30 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../../core/download/hls_parser.dart' show resolveUri;
+import '../../core/download/hls_parser.dart';
+import '../../core/local_media.dart';
+
+/// The master playlist to open, and the subtitles taken out of it. Each
+/// subtitle's URL is its *playlist*: see [subtitleFileUrl].
+typedef StartupPlaylists = ({String master, List<ExternalSubtitle> subtitles});
+
+Future<(List<int>, String)> _fetch(HttpClient client, String url) async {
+  final request = await client.getUrl(Uri.parse(url));
+  final response = await request.close();
+  if (response.statusCode != 200) {
+    throw HttpException('status ${response.statusCode}');
+  }
+  final body = BytesBuilder(copy: false);
+  await response.forEach(body.add);
+  final last = response.redirects.lastOrNull?.location;
+  return (
+    body.takeBytes(),
+    last == null ? url : Uri.parse(url).resolveUri(last).toString(),
+  );
+}
 
 /// Fetches a proxied HLS stream's playlists and keys for libmpv, and writes a
-/// copy into [directory] for it to open instead. Returns the master's path, or
-/// null if anything went wrong, in which case the stream's own URL still plays.
+/// copy into [directory] for it to open instead. Returns if anything went wrong, in which case the stream's own URL still plays.
 ///
 /// FFmpeg does this itself one request at a time, each on a new connection and
 /// uncompressed. A film's playlist is some 600 KB of proxied segment URLs and
@@ -15,28 +34,19 @@ import '../../core/download/hls_parser.dart' show resolveUri;
 /// longer than the video. Here they arrive together, gzipped to a few KB.
 ///
 /// Segments still come from the server. So do live playlists, which have to be
-/// re-read, and subtitles, which playback doesn't wait for.
-Future<String?> fetchStartupPlaylists(
+/// re-read.
+///
+/// Subtitles are left out of the copy and returned instead. media_kit sets
+/// `strict=experimental`, with which FFmpeg opens every subtitle language, one
+/// after the other, before the first frame: 41 of them took a TV 15 seconds.
+Future<StartupPlaylists?> fetchStartupPlaylists(
   String masterUrl,
   Directory directory, {
   Duration timeout = const Duration(seconds: 4),
 }) async {
   final client = HttpClient()..connectionTimeout = timeout;
 
-  Future<(List<int>, String)> fetch(String url) async {
-    final request = await client.getUrl(Uri.parse(url));
-    final response = await request.close();
-    if (response.statusCode != 200) {
-      throw HttpException('status ${response.statusCode}');
-    }
-    final body = BytesBuilder(copy: false);
-    await response.forEach(body.add);
-    final last = response.redirects.lastOrNull?.location;
-    return (
-      body.takeBytes(),
-      last == null ? url : Uri.parse(url).resolveUri(last).toString(),
-    );
-  }
+  Future<(List<int>, String)> fetch(String url) => _fetch(client, url);
 
   try {
     return await () async {
@@ -74,17 +84,58 @@ Future<String?> fetchStartupPlaylists(
 
       final path = '${directory.path}/master.m3u8';
       await File(path)
-          .writeAsString(await rewritePlaylist(master, (uri, line) async {
+          .writeAsString(await rewritePlaylist(_withoutSubtitles(master),
+              (uri, line) async {
         final absolute = resolveUri(uri, masterBase);
         final opened = !line.startsWith('#') ||
             (line.startsWith('#EXT-X-MEDIA:') && line.contains('TYPE=AUDIO'));
         return opened ? await localPlaylist(absolute) : absolute;
       }));
-      return path;
+      return (
+        master: path,
+        subtitles: [
+          for (final r in parseMaster(master, masterBase).subtitleRenditions)
+            ExternalSubtitle(
+              url: r.url,
+              label: r.name ?? r.language ?? 'Subtitles',
+              language: r.language,
+              isDefault: r.isDefault,
+            ),
+        ],
+      );
     }()
         .timeout(timeout);
   } catch (_) {
     return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+String _withoutSubtitles(String master) => const LineSplitter()
+    .convert(master)
+    .where((line) =>
+        !(line.startsWith('#EXT-X-MEDIA:') && line.contains('TYPE=SUBTITLES')))
+    .map((line) => line.startsWith('#EXT-X-STREAM-INF:')
+        ? line.replaceFirst(RegExp(',SUBTITLES="[^"]*"'), '')
+        : line)
+    .join('\n');
+
+/// The subtitle file behind a rendition's playlist, which normally wraps just
+/// one. Anything else is left to libmpv, playlist and all.
+Future<String> subtitleFileUrl(
+  String playlistUrl, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final client = HttpClient()..connectionTimeout = timeout;
+  try {
+    final (bytes, base) = await _fetch(client, playlistUrl).timeout(timeout);
+    final segments = parseMedia(utf8.decode(bytes), base).segments;
+    return segments.length == 1 && segments.single.key == null
+        ? segments.single.url
+        : playlistUrl;
+  } catch (_) {
+    return playlistUrl;
   } finally {
     client.close(force: true);
   }

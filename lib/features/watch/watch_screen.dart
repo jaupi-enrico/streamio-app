@@ -346,6 +346,13 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// Subtitle files of a local title, which libmpv can't see by itself.
   List<ExternalSubtitle> _externalSubtitles = const [];
 
+  /// The stream's own subtitles, kept from libmpv so that it doesn't open
+  /// them all before playing (see [fetchStartupPlaylists]). Loaded on choice.
+  List<ExternalSubtitle> _streamSubtitles = const [];
+
+  /// Bumped on every choice, so one still loading can't replace a later one.
+  int _subtitleChoice = 0;
+
   /// Seek-bar previews; empty for anything but a converted local title.
   List<ThumbCue> _thumbs = const [];
 
@@ -854,6 +861,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       // Before the resume point: whether to resume is one of them.
       await _preferencesLoaded;
       _externalSubtitles = const [];
+      _streamSubtitles = const [];
       final start = resumeFrom != null
           ? (resumeFrom > const Duration(seconds: 5) ? resumeFrom : null)
           : await _resolveStartPosition();
@@ -1007,7 +1015,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         for (final t in _player.state.tracks.subtitle)
           if (t.id != 'no' &&
               t.id != 'auto' &&
-              !_externalSubtitles.any((s) => s.label == t.title))
+              !_externalSubtitles.any((s) => s.label == t.title) &&
+              !_streamSubtitles.any((s) => s.label == t.title))
             t,
       ];
 
@@ -1015,7 +1024,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// across a reconnect, where the URLs change.
   List<({String label, SubtitleTrack track})> get _subtitleOptions => [
         (label: 'Off', track: SubtitleTrack.no()),
-        for (final sub in _externalSubtitles)
+        for (final sub in [..._externalSubtitles, ..._streamSubtitles])
           (
             label: sub.label,
             track: SubtitleTrack.uri(sub.url,
@@ -1034,7 +1043,23 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   void _chooseSubtitle(({String label, SubtitleTrack track}) option) {
     _chosenSubtitle = option.track.id == 'no' ? '' : option.label;
     _subtitlePending = false;
-    unawaited(_player.setSubtitleTrack(option.track));
+    unawaited(_setSubtitle(option.track));
+  }
+
+  Future<void> _setSubtitle(SubtitleTrack track) async {
+    final choice = ++_subtitleChoice;
+    final generation = _loadGeneration;
+    if (_streamSubtitles.any((s) => s.url == track.id)) {
+      final file = await subtitleFileUrl(track.id);
+      if (!mounted ||
+          choice != _subtitleChoice ||
+          generation != _loadGeneration) {
+        return;
+      }
+      track = SubtitleTrack.uri(file,
+          title: track.title, language: track.language);
+    }
+    await _player.setSubtitleTrack(track);
   }
 
   void _applySubtitlePreference() {
@@ -1047,27 +1072,31 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     final options = _subtitleOptions;
     final chosen = _chosenSubtitle;
     if (chosen == '' || (chosen == null && !_preferences.subtitles)) {
-      unawaited(_player.setSubtitleTrack(SubtitleTrack.no()));
+      unawaited(_setSubtitle(SubtitleTrack.no()));
       return;
     }
     if (chosen != null) {
       for (final option in options) {
         if (option.label == chosen) {
-          unawaited(_player.setSubtitleTrack(option.track));
+          unawaited(_setSubtitle(option.track));
           return;
         }
       }
     }
-    // Files the source announces start on the first one, as on the web; a
+    // Files the source announces start on the first one, as on the web. The
+    // stream's own start on the one it marks as default, as mpv would; a
     // track inside the video is left to mpv unless it is the preferred one.
     final external = _externalSubtitles.isNotEmpty;
     final tags = external
         ? [for (final s in _externalSubtitles) s.language ?? s.label]
-        : [for (final t in _embeddedSubtitles) t.language ?? t.title];
-    final index =
-        preferredSubtitleIndex(tags, _preferences, external ? 0 : -1);
+        : [
+            for (final s in _streamSubtitles) s.language ?? s.label,
+            for (final t in _embeddedSubtitles) t.language ?? t.title,
+          ];
+    final index = preferredSubtitleIndex(tags, _preferences,
+        external ? 0 : _streamSubtitles.indexWhere((s) => s.isDefault));
     if (index >= 0) {
-      unawaited(_player.setSubtitleTrack(options[index + 1].track));
+      unawaited(_setSubtitle(options[index + 1].track));
     }
   }
 
@@ -1301,7 +1330,11 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
         if (uri != proxied) {
           final parent = await getTemporaryDirectory();
           final folder = Directory('${parent.path}/${const Uuid().v4()}');
-          uri = await fetchStartupPlaylists(uri, folder) ?? uri;
+          final local = await fetchStartupPlaylists(uri, folder);
+          if (local != null) {
+            uri = local.master;
+            _streamSubtitles = local.subtitles;
+          }
           // Left before it was ready: dispose() has already cleaned up.
           if (!mounted) folder.delete(recursive: true).ignore();
           _tempManifest?.delete(recursive: true).ignore();

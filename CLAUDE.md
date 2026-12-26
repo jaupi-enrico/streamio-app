@@ -271,8 +271,8 @@ The backend half of each is described in `../web/CLAUDE.md`.
   port of the web's `overlayProgress`; it only reads. History rows are written as `S1E2`
   (`episodeCode`), unpadded, because the web matches on the string; older app rows are `S01E02`,
   which the app reads and the web does not.
-- **Local titles carry extras libmpv can't find.** FFmpeg's HLS demuxer skips subtitle
-  renditions, so `core/local_media.dart` lists them from the master playlist and the player loads
+- **Local titles carry extras libmpv can't find.** The app doesn't rely on FFmpeg for
+  HLS subtitles, so `core/local_media.dart` lists them from the master playlist and the player loads
   the `.vtt` files itself. Seek previews (`thumbs/thumbs.vtt`) are found from the same URL.
 - **Preferences** use the web's keys, values and defaults (`core/preferences.dart`); a new web
   key needs a `PrefSpec` there *and* something that reads it. Read them through
@@ -325,7 +325,10 @@ is still opening. FFmpeg sends `Range: bytes=0-` on every request, playlists inc
 `fetchStartupPlaylists` (`features/watch/startup_playlists.dart`) then takes the playlists and keys
 off libmpv's chain as well: a film's proxied playlist is ~600 KB per rendition, which only the app
 asks for gzipped, so it downloads them together and opens a local copy whose segments still point at
-the server. Any failure returns null and the remote URL plays as before.
+the server. Any failure returns null and the remote URL plays as before. **It also takes the
+subtitles out of that copy**: media_kit sets `strict=experimental`, with which FFmpeg opens every
+HLS subtitle playlist in turn before the first frame (~0.35s each on a TV, 41 on some titles). The
+player lists them itself (`_streamSubtitles`) and loads one file when it is chosen.
 
 **libmpv observes `time-pos` unthrottled** — the position stream fires once per decoded frame, and
 a `setState` per event rebuilds the whole player screen 50 times a second for values that are all

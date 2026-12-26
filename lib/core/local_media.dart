@@ -14,14 +14,22 @@ bool isLocalMediaMaster(String? url) {
 
 /// A subtitle file the player can load on its own.
 ///
-/// FFmpeg's HLS demuxer skips `TYPE=SUBTITLES` renditions, so the app loads
-/// them itself. The server writes `subs/<id>.vtt` beside each `<id>.m3u8`.
+/// For a local title, the server writes `subs/<id>.vtt` beside each
+/// `<id>.m3u8`. For a proxied stream, `fetchStartupPlaylists` lists them.
 class ExternalSubtitle {
-  const ExternalSubtitle({required this.url, required this.label, this.language});
+  const ExternalSubtitle({
+    required this.url,
+    required this.label,
+    this.language,
+    this.isDefault = false,
+  });
 
   final String url;
   final String label;
   final String? language;
+
+  /// The one the stream itself says to start on.
+  final bool isDefault;
 }
 
 List<ExternalSubtitle> localSubtitles(String master, String masterUrl) => [

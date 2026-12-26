@@ -23,8 +23,8 @@ void main() {
     files = {
       'master': '#EXTM3U\n'
           '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="cast-proxy?url=audio",NAME="Italian"\n'
-          '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",URI="cast-proxy?url=subs"\n'
-          '#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\ncast-proxy?url=video\n',
+          '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",URI="cast-proxy?url=subs",NAME="Italian",LANGUAGE="ita",DEFAULT=YES\n'
+          '#EXT-X-STREAM-INF:BANDWIDTH=1,SUBTITLES="s",AUDIO="a"\ncast-proxy?url=video\n',
       'audio': media,
       'video': media,
       'key': 'k' * 16,
@@ -46,14 +46,12 @@ void main() {
   });
 
   String base() => 'http://127.0.0.1:${server.port}/streamio/api/cast-proxy';
-  Future<String?> run() => fetchStartupPlaylists('${base()}?url=master', folder);
+  Future<StartupPlaylists?> run() => fetchStartupPlaylists('${base()}?url=master', folder);
 
-  test('playlists and key are local, segments and subtitles are not', () async {
-    final path = await run();
-    final master = await File(path!).readAsString();
+  test('playlists and key are local, segments are not', () async {
+    final master = await File((await run())!.master).readAsString();
     expect(master, contains('URI="r0.m3u8",NAME="Italian"'));
     expect(master, contains('\nr1.m3u8\n'));
-    expect(master, contains('URI="${base()}?url=subs"'));
 
     final video = await File('${folder.path}/r1.m3u8').readAsString();
     expect(
@@ -64,9 +62,31 @@ void main() {
     expect(asked..sort(), ['audio', 'key', 'master', 'video']);
   });
 
+  test('subtitles are listed, and neither opened nor left to libmpv', () async {
+    final startup = (await run())!;
+    expect(await File(startup.master).readAsString(),
+        isNot(contains('SUBTITLES')));
+    final subtitle = startup.subtitles.single;
+    expect(subtitle.url, '${base()}?url=subs');
+    expect(subtitle.label, 'Italian');
+    expect(subtitle.language, 'ita');
+    expect(subtitle.isDefault, isTrue);
+    expect(asked, isNot(contains('subs')));
+  });
+
+  test('a subtitle playlist gives its one file, or itself', () async {
+    final url = '${base()}?url=subs';
+    files['subs'] = '#EXTM3U\n#EXTINF:9,\ncast-proxy?url=vtt\n#EXT-X-ENDLIST\n';
+    expect(await subtitleFileUrl(url), '${base()}?url=vtt');
+    files['subs'] = '#EXTM3U\n#EXTINF:9,\na\n#EXTINF:9,\nb\n#EXT-X-ENDLIST\n';
+    expect(await subtitleFileUrl(url), url);
+    files.remove('subs');
+    expect(await subtitleFileUrl(url), url);
+  });
+
   test('a live playlist stays on the server', () async {
     files['video'] = media.replaceFirst('#EXT-X-ENDLIST\n', '');
-    final master = await File((await run())!).readAsString();
+    final master = await File((await run())!.master).readAsString();
     expect(master, contains('\n${base()}?url=video\n'));
   });
 
