@@ -9,6 +9,7 @@ import '../../../state/api_providers.dart';
 import '../../../state/core_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../widgets/action_row.dart';
 import '../library_filters.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
@@ -189,36 +190,40 @@ class _LibraryTile extends ConsumerWidget {
             ?.displayName ??
         entry.provider;
 
-    return ListTile(
-      onTap: () => context.push(
-          '/details/${entry.provider}/${Uri.encodeComponent(entry.showId)}'),
-      leading: SizedBox(
-        width: 44,
-        height: 64,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: display.poster != null
-              ? CachedNetworkImage(
-                  imageUrl: display.poster!,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) =>
-                      Container(color: AppColors.raised),
-                )
-              : Container(
-                  color: AppColors.raised,
-                  child: const Icon(Icons.movie_outlined,
-                      color: Colors.white24, size: 18),
-                ),
+    return ActionRow(
+      tile: ListTile(
+        onTap: () => context.push(
+            '/details/${entry.provider}/${Uri.encodeComponent(entry.showId)}'),
+        leading: SizedBox(
+          width: 44,
+          height: 64,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: display.poster != null
+                ? CachedNetworkImage(
+                    imageUrl: display.poster!,
+                    fit: BoxFit.cover,
+                    errorWidget: (_, __, ___) =>
+                        Container(color: AppColors.raised),
+                  )
+                : Container(
+                    color: AppColors.raised,
+                    child: const Icon(Icons.movie_outlined,
+                        color: Colors.white24, size: 18),
+                  ),
+          ),
         ),
+        title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(sourceName,
+            style: Theme.of(context).textTheme.labelSmall),
       ),
-      title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(sourceName,
-          style: Theme.of(context).textTheme.labelSmall),
-      trailing: IconButton(
-        icon: const Icon(Icons.close),
-        tooltip: 'Remove',
-        onPressed: onRemove,
-      ),
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Remove',
+          onPressed: onRemove,
+        ),
+      ],
     );
   }
 }

@@ -43,6 +43,13 @@ Future<void> main() async {
   // out as the touch layout and switched a frame later would drop whatever
   // focus the D-pad had just established.
   await Future.wait([AppVersion.load(), TvPlatform.load()]);
+  // Flutter draws no focus highlight while it believes the last input was a
+  // touch, which it can on a television: tabs, menus and list rows then hold
+  // the remote's focus invisibly.
+  if (TvPlatform.isTvDevice) {
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+  }
   runApp(ProviderScope(retry: _retryTransportFailuresOnly, child: const StreamioApp()));
 }
 

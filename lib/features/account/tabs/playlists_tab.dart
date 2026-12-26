@@ -9,6 +9,7 @@ import '../../../state/api_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../../social/playlist_sheet.dart';
 import '../account_providers.dart';
+import '../widgets/action_row.dart';
 
 /// The user's private playlists. One list expands at a time, in place — a body
 /// of a `NestedScrollView` must not bring its own scroll controller.
@@ -122,29 +123,28 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             ),
             for (final list in lists) ...[
               const Divider(height: 1),
-              ListTile(
-                leading: Icon(
-                    _open == list.id ? Icons.expand_less : Icons.expand_more),
-                title: Text(list.name),
-                subtitle: Text(
-                    '${list.itemCount} title${list.itemCount == 1 ? '' : 's'}'),
-                onTap: () => setState(
-                    () => _open = _open == list.id ? null : list.id),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.edit_outlined),
-                      tooltip: 'Rename',
-                      onPressed: () => _rename(list),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      tooltip: 'Delete',
-                      onPressed: () => _delete(list),
-                    ),
-                  ],
+              ActionRow(
+                tile: ListTile(
+                  leading: Icon(
+                      _open == list.id ? Icons.expand_less : Icons.expand_more),
+                  title: Text(list.name),
+                  subtitle: Text(
+                      '${list.itemCount} title${list.itemCount == 1 ? '' : 's'}'),
+                  onTap: () => setState(
+                      () => _open = _open == list.id ? null : list.id),
                 ),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined),
+                    tooltip: 'Rename',
+                    onPressed: () => _rename(list),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: 'Delete',
+                    onPressed: () => _delete(list),
+                  ),
+                ],
               ),
               if (_open == list.id) ..._items(list),
             ],
@@ -173,39 +173,38 @@ class _ItemTile extends ConsumerWidget {
     final display = resolveShowDisplay(ref,
         provider: item.provider, showId: item.showId);
 
-    return ListTile(
-      contentPadding: const EdgeInsets.only(left: 32, right: 8),
-      onTap: () => context.push(
-          '/details/${item.provider}/${Uri.encodeComponent(item.showId)}'),
-      leading: SizedBox(
-        width: 36,
-        height: 52,
-        child: display.poster == null
-            ? const Icon(Icons.movie_outlined)
-            : CachedNetworkImage(
-                imageUrl: display.poster!,
-                fit: BoxFit.cover,
-                errorWidget: (_, __, ___) => const Icon(Icons.movie_outlined),
-              ),
+    return ActionRow(
+      tile: ListTile(
+        contentPadding: const EdgeInsets.only(left: 32, right: 8),
+        onTap: () => context.push(
+            '/details/${item.provider}/${Uri.encodeComponent(item.showId)}'),
+        leading: SizedBox(
+          width: 36,
+          height: 52,
+          child: display.poster == null
+              ? const Icon(Icons.movie_outlined)
+              : CachedNetworkImage(
+                  imageUrl: display.poster!,
+                  fit: BoxFit.cover,
+                  errorWidget: (_, __, ___) => const Icon(Icons.movie_outlined),
+                ),
+        ),
+        title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
-      title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-              icon: const Icon(Icons.arrow_upward, size: 18),
-              tooltip: 'Move up',
-              onPressed: onUp),
-          IconButton(
-              icon: const Icon(Icons.arrow_downward, size: 18),
-              tooltip: 'Move down',
-              onPressed: onDown),
-          IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Remove',
-              onPressed: onRemove),
-        ],
-      ),
+      actions: [
+        IconButton(
+            icon: const Icon(Icons.arrow_upward, size: 18),
+            tooltip: 'Move up',
+            onPressed: onUp),
+        IconButton(
+            icon: const Icon(Icons.arrow_downward, size: 18),
+            tooltip: 'Move down',
+            onPressed: onDown),
+        IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Remove',
+            onPressed: onRemove),
+      ],
     );
   }
 }

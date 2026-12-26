@@ -33,10 +33,16 @@ class HeroCarousel extends StatefulWidget {
 class _HeroCarouselState extends State<HeroCarousel> {
   late final PageController _controller = PageController();
   final _carouselNode = FocusNode(debugLabel: 'hero');
-  final _saveNode = FocusNode(debugLabel: 'hero-watchlist');
+  // Skipped by traversal, so arriving from below lands on the banner; "down"
+  // from the banner is what reaches it.
+  final _saveNode =
+      FocusNode(debugLabel: 'hero-watchlist', skipTraversal: true);
   Timer? _timer;
   int _index = 0;
   bool _focused = false;
+
+  /// Whether focus is anywhere on the banner, its bookmark included.
+  bool _engaged = false;
 
   @override
   void initState() {
@@ -47,8 +53,9 @@ class _HeroCarouselState extends State<HeroCarousel> {
   void _startAutoAdvance() {
     _timer?.cancel();
     // Paused while focused so a D-pad user isn't fighting the auto-advance
-    // while trying to page manually (see _pageBy).
-    if (widget.items.length <= 1 || _focused || !widget.autoplay) return;
+    // while trying to page manually (see _pageBy), and so OK on the bookmark
+    // saves the title that was on screen when they got there.
+    if (widget.items.length <= 1 || _engaged || !widget.autoplay) return;
     _timer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!mounted || !_controller.hasClients) return;
       final next = (_index + 1) % widget.items.length;
@@ -59,7 +66,6 @@ class _HeroCarouselState extends State<HeroCarousel> {
 
   void _handleFocusChange(bool focused) {
     setState(() => _focused = focused);
-    _startAutoAdvance();
   }
 
   void _pageBy(int delta) {
@@ -86,6 +92,16 @@ class _HeroCarouselState extends State<HeroCarousel> {
     _carouselNode.dispose();
     _saveNode.dispose();
     super.dispose();
+  }
+
+  /// Traversal remembers the way it came and would take "up" straight back to
+  /// the bookmark; forgetting that lands on the banner, like any other arrival.
+  void _leaveSaveDownwards() {
+    final scope = _saveNode.nearestScope;
+    _saveNode.focusInDirection(TraversalDirection.down);
+    if (scope != null) {
+      FocusTraversalGroup.maybeOfNode(_saveNode)?.invalidateScopeData(scope);
+    }
   }
 
   // Bound via Shortcuts/Actions, not a raw key listener, so these win over
@@ -125,7 +141,22 @@ class _HeroCarouselState extends State<HeroCarousel> {
     final height = (size.height * (wide ? 0.74 : 0.68)).clamp(340.0, 640.0);
     final current = widget.items[_index.clamp(0, widget.items.length - 1)];
 
-    return SizedBox(
+    // Coming back up with a remote, traversal scrolls only far enough to show
+    // the focused control, which leaves the title above the screen.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        _engaged = focused;
+        _startAutoAdvance();
+        if (!focused) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Scrollable.ensureVisible(this.context,
+              duration: const Duration(milliseconds: 200));
+        });
+      },
+      child: SizedBox(
       height: height,
       child: Stack(
         children: [
@@ -153,15 +184,27 @@ class _HeroCarouselState extends State<HeroCarousel> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                HeroWatchlistButton(
-                  focusNode: _saveNode,
-                  provider: widget.provider,
-                  showId: current.id,
+                CallbackShortcuts(
+                  bindings: {
+                    for (final key in [
+                      LogicalKeyboardKey.arrowUp,
+                      LogicalKeyboardKey.arrowLeft,
+                    ])
+                      SingleActivator(key): _carouselNode.requestFocus,
+                    const SingleActivator(LogicalKeyboardKey.arrowDown):
+                        _leaveSaveDownwards,
+                  },
+                  child: HeroWatchlistButton(
+                    focusNode: _saveNode,
+                    provider: widget.provider,
+                    showId: current.id,
+                  ),
                 ),
               ],
             ),
           ),
         ],
+      ),
       ),
     );
   }

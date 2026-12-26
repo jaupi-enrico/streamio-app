@@ -154,12 +154,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                           child: _SectionHeader(title: 'Featured')),
                       SliverToBoxAdapter(
                         child: SizedBox(
-                          height: 190,
+                          // Room for the focused card's scale and ring.
+                          height: 206,
                           child: FocusTraversalGroup(
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 8),
                               itemCount: featured.length,
                               separatorBuilder: (_, __) =>
                                   const SizedBox(width: 12),

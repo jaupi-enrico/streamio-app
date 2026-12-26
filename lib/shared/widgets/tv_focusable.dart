@@ -86,15 +86,6 @@ class _TvFocusableState extends State<TvFocusable> {
                 color: _focused ? primary : Colors.transparent,
                 width: 3,
               ),
-              boxShadow: _focused
-                  ? [
-                      BoxShadow(
-                        color: primary.withValues(alpha: 0.5),
-                        blurRadius: 12,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : null,
             ),
             child: widget.child,
           ),

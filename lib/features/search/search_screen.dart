@@ -14,6 +14,7 @@ import '../../state/core_providers.dart';
 import '../../state/preferences_provider.dart';
 import '../catalog/catalog_providers.dart';
 import 'search_refine.dart';
+import '../../shared/widgets/back_menu_anchor.dart';
 
 /// `search.html` / `search.js`: a debounced query against `GET /api/search`
 /// with page-by-page appending. The backend rejects an empty query (400), so
@@ -305,7 +306,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               selected: _type == type,
               onSelected: (_) => setState(() => _type = type),
             ),
-          MenuAnchor(
+          BackMenuAnchor(
             menuChildren: [
               for (final (value, label) in _sorts)
                 MenuItemButton(

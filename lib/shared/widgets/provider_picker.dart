@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/models.dart';
 import '../../state/core_providers.dart';
+import 'back_menu_anchor.dart';
 
 /// The source picker — `home.js`'s `.provider-bar`. Switching invalidates every
 /// content provider downstream, so the screen refetches against the new source.
@@ -83,8 +84,6 @@ class _SourceButton extends ConsumerStatefulWidget {
 }
 
 class _SourceButtonState extends ConsumerState<_SourceButton> {
-  final _menu = MenuController();
-
   void _select(String slug) {
     ref.read(activeProviderNameProvider.notifier).setProvider(slug);
   }
@@ -98,8 +97,7 @@ class _SourceButtonState extends ConsumerState<_SourceButton> {
           orElse: () => null,
         );
 
-    return MenuAnchor(
-      controller: _menu,
+    return BackMenuAnchor(
       menuChildren: [
         for (final family in widget.families)
           MenuItemButton(
@@ -122,8 +120,8 @@ class _SourceButtonState extends ConsumerState<_SourceButton> {
             child: Text(family.displayName),
           ),
       ],
-      child: OutlinedButton.icon(
-        onPressed: () => _menu.isOpen ? _menu.close() : _menu.open(),
+      builder: (context, menu, _) => OutlinedButton.icon(
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
         icon: const Icon(Icons.tune, size: 18),
         label: Row(
           mainAxisSize: MainAxisSize.min,

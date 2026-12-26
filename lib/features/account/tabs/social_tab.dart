@@ -8,6 +8,7 @@ import '../../../core/models/models.dart';
 import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../account_providers.dart';
+import '../widgets/action_row.dart';
 
 /// The social tab: shares received and sent, plus finding and following
 /// people. Mirrors `panel-social` in `account.html` and `social.js`.
@@ -184,70 +185,69 @@ class _ShareTile extends ConsumerWidget {
         ? share.sender.label
         : share.recipients.map((r) => r.label).join(', ');
 
-    return ListTile(
-      onTap: () => _open(context, ref),
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.surface,
-        child: Text(incoming ? share.sender.initial : '→'),
-      ),
-      title: Text(
-        share.episodeLabel != null
-            ? '${share.showId} · ${share.episodeLabel}'
-            : share.showId,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            [
-              incoming ? 'From $who' : 'To ${who.isEmpty ? 'nobody' : who}',
-              if (share.isClip) 'clip',
-            ].join(' · '),
-            style: theme.textTheme.labelSmall,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (share.message != null && share.message!.isNotEmpty)
-            Text(share.message!, maxLines: 2, overflow: TextOverflow.ellipsis),
-          if (share.reactions.isNotEmpty)
-            Text(share.reactions.map((r) => r.emoji).join(' ')),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (incoming && share.isUnread)
-            Container(
-              width: 8,
-              height: 8,
-              margin: const EdgeInsets.only(right: 8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                shape: BoxShape.circle,
-              ),
+    return ActionRow(
+      tile: ListTile(
+        onTap: () => _open(context, ref),
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.surface,
+          child: Text(incoming ? share.sender.initial : '→'),
+        ),
+        title: Text(
+          share.episodeLabel != null
+              ? '${share.showId} · ${share.episodeLabel}'
+              : share.showId,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                incoming ? 'From $who' : 'To ${who.isEmpty ? 'nobody' : who}',
+                if (share.isClip) 'clip',
+              ].join(' · '),
+              style: theme.textTheme.labelSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
+            if (share.message != null && share.message!.isNotEmpty)
+              Text(share.message!, maxLines: 2, overflow: TextOverflow.ellipsis),
+            if (share.reactions.isNotEmpty)
+              Text(share.reactions.map((r) => r.emoji).join(' ')),
+          ],
+        ),
+      ),
+      actions: [
+        if (incoming && share.isUnread)
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              shape: BoxShape.circle,
+            ),
+          ),
+        IconButton(
+          icon: const Icon(Icons.add_reaction_outlined),
+          tooltip: 'React',
+          onPressed: () => _react(context, ref),
+        ),
+        if (!incoming)
           IconButton(
-            icon: const Icon(Icons.add_reaction_outlined),
-            tooltip: 'React',
-            onPressed: () => _react(context, ref),
+            icon: const Icon(Icons.close),
+            tooltip: 'Delete',
+            onPressed: () async {
+              final ok = await runGuarded(
+                context,
+                () => ref.read(socialApiProvider).deleteShare(share.id),
+                successMessage: 'Share deleted',
+              );
+              if (ok) await onChanged();
+            },
           ),
-          if (!incoming)
-            IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Delete',
-              onPressed: () async {
-                final ok = await runGuarded(
-                  context,
-                  () => ref.read(socialApiProvider).deleteShare(share.id),
-                  successMessage: 'Share deleted',
-                );
-                if (ok) await onChanged();
-              },
-            ),
-        ],
-      ),
+      ],
     );
   }
 }

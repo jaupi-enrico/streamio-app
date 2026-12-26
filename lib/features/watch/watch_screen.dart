@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -276,12 +277,19 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
   /// Holds focus whenever the overlay is hidden — with the controls
   /// focus-excluded there is nothing else on this screen that can, and a
   /// screen with no focused node swallows the first D-pad press.
-  final _screenFocus = FocusNode(debugLabel: 'watch screen');
+  /// Skipped by traversal: it fills the screen, so arrows from the controls
+  /// would otherwise land on it and leave a remote with nothing lit.
+  final _screenFocus =
+      FocusNode(debugLabel: 'watch screen', skipTraversal: true);
 
   /// Focus is put back here by hand every time the overlay is summoned:
   /// `autofocus` only fires when a node is first created, and these nodes
   /// outlive each hide/show cycle.
   final _playPauseFocus = FocusNode(debugLabel: 'play/pause');
+
+  /// To lift the subtitles clear of the controls, see [_placeSubtitles].
+  final _videoKey = GlobalKey<VideoState>();
+  final _controlsKey = GlobalKey();
 
   /// The following episode as of the last build, for the skip key.
   Episode? _nextEpisode;
@@ -1375,6 +1383,22 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // focus back deliberately rather than letting the focus manager drop it
     // on the floor — an unfocused screen ignores the next D-pad press.
     _screenFocus.requestFocus();
+  }
+
+  /// Keeps the subtitles above the controls while they are up. Measured, as
+  /// their height changes with the screen width and the skip prompt. The
+  /// video reads its configured padding only once, hence the call.
+  void _placeSubtitles(bool showChrome) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      const rest = SubtitleViewConfiguration();
+      final box = _controlsKey.currentContext?.findRenderObject();
+      final height = showChrome && box is RenderBox ? box.size.height : 0.0;
+      _videoKey.currentState?.setSubtitleViewPadding(
+        rest.padding.copyWith(bottom: math.max(rest.padding.bottom, height)),
+        duration: const Duration(milliseconds: 200),
+      );
+    });
   }
 
   /// Summons the overlay and, on a remote, puts focus somewhere useful.
@@ -2485,6 +2509,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
     // With the controls up, the prompt stacks on top of them: their height
     // varies, and a fixed offset put it over the seek bar.
     final promptInControls = showChrome && !_loading && _error == null;
+    _placeSubtitles(showChrome);
     // A mouse brings the controls up by moving, and its pointer leaves with
     // them. Touch never hovers, so it still taps.
     return MouseRegion(
@@ -2507,6 +2532,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
                         behavior: HitTestBehavior.opaque,
                         onTap: _toggleControls,
                         child: Video(
+                          key: _videoKey,
                           controller: _controller,
                           controls: NoVideoControls,
                           subtitleViewConfiguration:
@@ -2531,6 +2557,8 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             ),
           if (_showStats && !floating && !_loading && _error == null)
             Positioned(
+              // Keeps its readings when a layer before it comes or goes.
+              key: const ValueKey('stats'),
               left: 12,
               top: 72,
               child: SafeArea(child: StatsOverlay(player: _player)),
@@ -2557,6 +2585,9 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
             // collapses to zero size under the outer Stack's loose
             // constraints, and the overlay would never be visible.
             Positioned.fill(
+              // The optional layers above come and go. Without a key that
+              // rebuilds the controls, and focus jumps back to play.
+              key: const ValueKey('controls'),
               child: Listener(
                 onPointerDown: (_) => _resetHideControlsTimer(),
                 child: IgnorePointer(
@@ -2767,6 +2798,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> {
       right: 0,
       bottom: 0,
       child: Container(
+        key: _controlsKey,
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.bottomCenter,

@@ -8,6 +8,7 @@ import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../widgets/action_row.dart';
 import '../../../shared/theme/app_colors.dart';
 
 class RatingsTab extends ConsumerWidget {
@@ -80,39 +81,43 @@ class _RatingTile extends ConsumerWidget {
       poster: entry.poster,
     );
 
-    return ListTile(
-      onTap: () => context.push(
-          '/details/${entry.provider}/${Uri.encodeComponent(entry.showId)}'),
-      leading: SizedBox(
-        width: 44,
-        height: 64,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: display.poster != null
-              ? CachedNetworkImage(
-                  imageUrl: display.poster!,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) =>
-                      Container(color: AppColors.raised),
-                )
-              : Container(color: AppColors.raised),
+    return ActionRow(
+      tile: ListTile(
+        onTap: () => context.push(
+            '/details/${entry.provider}/${Uri.encodeComponent(entry.showId)}'),
+        leading: SizedBox(
+          width: 44,
+          height: 64,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: display.poster != null
+                ? CachedNetworkImage(
+                    imageUrl: display.poster!,
+                    fit: BoxFit.cover,
+                    errorWidget: (_, __, ___) =>
+                        Container(color: AppColors.raised),
+                  )
+                : Container(color: AppColors.raised),
+          ),
+        ),
+        title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Row(
+          children: [
+            Icon(Icons.star,
+                size: 14, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 4),
+            Text('${entry.rating.round()}/10',
+                style: Theme.of(context).textTheme.labelSmall),
+          ],
         ),
       ),
-      title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Row(
-        children: [
-          Icon(Icons.star,
-              size: 14, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 4),
-          Text('${entry.rating.round()}/10',
-              style: Theme.of(context).textTheme.labelSmall),
-        ],
-      ),
-      trailing: IconButton(
-        icon: const Icon(Icons.close),
-        tooltip: 'Remove rating',
-        onPressed: onRemove,
-      ),
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Remove rating',
+          onPressed: onRemove,
+        ),
+      ],
     );
   }
 }

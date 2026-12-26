@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/api/auth_api.dart';
+import '../../shared/tv.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../state/api_providers.dart';
 import '../../state/auth_providers.dart';
@@ -199,6 +200,15 @@ class _CodePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // A TV is short, and this whole panel has to be on screen at once.
+    final tv = isTv(context);
+    final gap = tv ? 12.0 : 24.0;
+    // Focusable so a remote has somewhere to land — a screen with nothing
+    // focused eats the first D-pad press.
+    final newCode = TextButton(
+        autofocus: true,
+        onPressed: onStartOver,
+        child: const Text('Get a new code'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -218,7 +228,7 @@ class _CodePanel extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        SizedBox(height: tv ? 12 : 20),
         _Step(
           number: '2',
           child: Column(
@@ -243,7 +253,7 @@ class _CodePanel extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 24),
+        SizedBox(height: gap),
         // The QR is the shortcut, not the instructions: a TV with no browser is
         // often also a TV whose remote makes typing a URL miserable, but a
         // phone camera cannot be relied on either — so both paths are shown.
@@ -257,7 +267,7 @@ class _CodePanel extends StatelessWidget {
             child: QrImageView(
               data: session.verificationUriComplete,
               version: QrVersions.auto,
-              size: 168,
+              size: tv ? 140 : 168,
               backgroundColor: Colors.white,
               padding: EdgeInsets.zero,
             ),
@@ -269,7 +279,7 @@ class _CodePanel extends StatelessWidget {
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
         ),
-        const SizedBox(height: 24),
+        SizedBox(height: gap),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -285,11 +295,17 @@ class _CodePanel extends StatelessWidget {
                     ?.copyWith(color: theme.hintColor)),
           ],
         ),
-        const SizedBox(height: 16),
-        // Focusable so a remote has somewhere to land — a screen with nothing
-        // focused eats the first D-pad press.
-        TextButton(autofocus: true, onPressed: onStartOver, child: const Text('Get a new code')),
-        back,
+        SizedBox(height: tv ? 8 : 16),
+        if (tv)
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [newCode, back],
+          )
+        else ...[
+          newCode,
+          back,
+        ],
       ],
     );
   }

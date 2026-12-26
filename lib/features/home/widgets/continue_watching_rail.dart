@@ -31,7 +31,7 @@ class ContinueWatchingRail extends StatelessWidget {
     if (entries.isEmpty) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 28),
+      padding: const EdgeInsets.only(bottom: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -40,13 +40,13 @@ class ContinueWatchingRail extends StatelessWidget {
             child: Text('Continue watching',
                 style: Theme.of(context).textTheme.headlineSmall),
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 160,
+                    SizedBox(
+            height: 176,
             child: FocusTraversalGroup(
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 itemCount: entries.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (context, i) => _ContinueCard(

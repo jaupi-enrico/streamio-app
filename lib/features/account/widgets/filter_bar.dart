@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../state/core_providers.dart';
 import '../library_filters.dart';
+import '../../../shared/widgets/back_menu_anchor.dart';
 
 /// Search and source, plus whatever [extra] a tab adds.
 class LibraryFilterBar extends ConsumerStatefulWidget {
@@ -116,7 +117,7 @@ class FilterDropdown<T> extends StatelessWidget {
           child: Text(label),
         );
 
-    return MenuAnchor(
+    return BackMenuAnchor(
       style: const MenuStyle(
           maximumSize: WidgetStatePropertyAll(Size.fromHeight(360))),
       menuChildren: [

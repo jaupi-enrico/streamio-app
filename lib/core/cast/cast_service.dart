@@ -10,6 +10,7 @@ import 'package:flutter_chrome_cast/media.dart';
 import 'package:flutter_chrome_cast/models.dart';
 import 'package:flutter_chrome_cast/session.dart';
 
+import '../../shared/tv.dart';
 import '../api/content_api.dart';
 import '../config/cast_receiver_config.dart';
 import '../models/models.dart';
@@ -99,8 +100,10 @@ class CastService {
   String? get lastError => _lastError;
 
   /// Cast is Android/iOS only — the plugin has no desktop implementation, and
-  /// the button is hidden everywhere else.
-  static bool get isSupported => Platform.isAndroid || Platform.isIOS;
+  /// the button is hidden everywhere else, televisions included: a TV is what
+  /// gets cast to, and many lack the Play services module the SDK loads.
+  static bool get isSupported =>
+      (Platform.isAndroid || Platform.isIOS) && !TvPlatform.isTvDevice;
 
   bool get hasSession =>
       isSupported && GoogleCastSessionManager.instance.hasConnectedSession;

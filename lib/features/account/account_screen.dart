@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../shared/tv.dart';
+
 import '../../core/models/models.dart';
 import '../../shared/widgets/async_states.dart';
 import '../../state/auth_providers.dart';
@@ -135,7 +137,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
                 icon: const Icon(Icons.groups_outlined),
                 onPressed: () => context.push('/rooms'),
               ),
-              IconButton(
+              if (!isTv(context))
+                IconButton(
                 tooltip: 'Chromecast settings',
                 icon: const Icon(Icons.cast_outlined),
                 onPressed: () => context.push('/settings/cast'),

@@ -9,6 +9,7 @@ import '../../../shared/widgets/async_states.dart';
 import '../../../state/api_providers.dart';
 import '../../../state/show_summary_providers.dart';
 import '../account_providers.dart';
+import '../widgets/action_row.dart';
 import '../library_filters.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/paging.dart';
@@ -252,63 +253,62 @@ class _HistoryTile extends ConsumerWidget {
       poster: entry.poster,
     );
 
-    return ListTile(
-      onTap: () => _resume(context, entry, display.title),
-      leading: SizedBox(
-        width: 60,
-        height: 40,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: display.poster != null
-              ? CachedNetworkImage(
-                  imageUrl: display.poster!,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) =>
-                      Container(color: AppColors.raised),
-                )
-              : Container(color: AppColors.raised),
+    return ActionRow(
+      tile: ListTile(
+        onTap: () => _resume(context, entry, display.title),
+        leading: SizedBox(
+          width: 60,
+          height: 40,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: display.poster != null
+                ? CachedNetworkImage(
+                    imageUrl: display.poster!,
+                    fit: BoxFit.cover,
+                    errorWidget: (_, __, ___) =>
+                        Container(color: AppColors.raised),
+                  )
+                : Container(color: AppColors.raised),
+          ),
+        ),
+        title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                if (entry.episodeLabel != null)
+                  displayEpisodeLabel(entry.episodeLabel!),
+                if (entry.completed)
+                  'Watched'
+                else
+                  'At ${HistoryTab._formatTime(entry.progressSeconds)}',
+              ].join(' · '),
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            if (entry.progressFraction != null) ...[
+              const SizedBox(height: 4),
+              LinearProgressIndicator(
+                value: entry.completed ? 1 : entry.progressFraction,
+                minHeight: 2,
+              ),
+            ],
+          ],
         ),
       ),
-      title: Text(display.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            [
-              if (entry.episodeLabel != null)
-                displayEpisodeLabel(entry.episodeLabel!),
-              if (entry.completed)
-                'Watched'
-              else
-                'At ${HistoryTab._formatTime(entry.progressSeconds)}',
-            ].join(' · '),
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
-          if (entry.progressFraction != null) ...[
-            const SizedBox(height: 4),
-            LinearProgressIndicator(
-              value: entry.completed ? 1 : entry.progressFraction,
-              minHeight: 2,
-            ),
-          ],
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (onComplete != null)
-            IconButton(
-              icon: const Icon(Icons.check),
-              tooltip: 'Mark as complete',
-              onPressed: onComplete,
-            ),
+      actions: [
+        if (onComplete != null)
           IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Remove',
-            onPressed: onRemove,
+            icon: const Icon(Icons.check),
+            tooltip: 'Mark as complete',
+            onPressed: onComplete,
           ),
-        ],
-      ),
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Remove',
+          onPressed: onRemove,
+        ),
+      ],
     );
   }
 

@@ -244,6 +244,7 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                     children: [
                       Expanded(
                         child: FilledButton.icon(
+                          autofocus: isTv(context),
                           onPressed: () => _play(
                             movie.id,
                             contentType: 'movie',
@@ -295,7 +296,22 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
     final selectedSeason = seasons.isNotEmpty
         ? seasons[_selectedSeasonIndex.clamp(0, seasons.length - 1)]
         : null;
-    final next = tvShow.episodeToWatch;
+    // A series not started yet usually arrives without its episodes, leaving
+    // nothing to resume and so no Play button for a remote to land on. Fetch
+    // the first season's and offer its first.
+    final first = tvShow.episodeToWatch != null
+        ? null
+        : seasons.where((s) => s.number > 0).firstOrNull;
+    final firstEpisode = first == null
+        ? null
+        : first.episodes.firstOrNull ??
+            ref
+                .watch(seasonEpisodesProvider(
+                    (provider: _playRef.provider, seasonId: first.id)))
+                .value
+                ?.firstOrNull;
+    final next = tvShow.episodeToWatch ?? firstEpisode;
+    final nextSeason = tvShow.episodeToWatch == null ? first : null;
 
     return CustomScrollView(
       slivers: [
@@ -319,14 +335,17 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 420),
                     child: FilledButton.icon(
+                      autofocus: isTv(context),
                       onPressed: () => _play(
                         next.id,
                         contentType: 'episode',
                         title: tvShow.title,
-                        episodeLabel: _episodeLabel(next),
+                        episodeLabel:
+                            _episodeLabel(next, season: nextSeason),
                       ),
                       icon: const Icon(Icons.play_arrow),
-                      label: Text('Play ${_episodeLabel(next)}'),
+                      label: Text(
+                          'Play ${_episodeLabel(next, season: nextSeason)}'),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
                       ),
@@ -711,12 +730,15 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         children: [
           Text('More like this',
               style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 10),
+          const SizedBox(height: 2),
           SizedBox(
-            height: 200,
+            // Room for the focused card's scale and ring.
+            height: 216,
             child: FocusTraversalGroup(
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                 itemCount: shows.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 10),
                 itemBuilder: (context, i) {

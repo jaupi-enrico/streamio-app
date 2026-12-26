@@ -64,11 +64,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     (i) => FocusNode(debugLabel: 'nav $i'),
   );
 
+  /// Wraps the page on a TV, to find its cards from the rail.
+  final _pageNode = FocusNode(
+      debugLabel: 'page', canRequestFocus: false, skipTraversal: true);
+
+  /// Where Left last left the page from.
+  FocusNode? _leftFrom;
+
   @override
   void dispose() {
     for (final node in _navFocusNodes) {
       node.dispose();
     }
+    _pageNode.dispose();
     super.dispose();
   }
 
@@ -78,7 +86,44 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// directional traversal.
   void _escapeToNav(int index) {
     if (index < 0 || index >= _navFocusNodes.length) return;
+    _leftFrom = primaryFocus;
     _navFocusNodes[index].requestFocus();
+  }
+
+  /// Right from the rail: back to where Left left the page, otherwise the
+  /// leftmost control on screen.
+  ///
+  /// Default traversal can't do either. It counts cards scrolled out of their
+  /// row, so it lands mid-row, or moves the row under the viewer.
+  void _enterPage() {
+    final width = MediaQuery.sizeOf(context).width;
+    final height = MediaQuery.sizeOf(context).height;
+    final rail = primaryFocus?.rect;
+    if (rail == null) return;
+    bool onScreen(FocusNode node) =>
+        node.context != null &&
+        node.rect.left >= rail.right &&
+        node.rect.center.dx < width &&
+        node.rect.bottom > 0 &&
+        node.rect.top < height;
+    final nodes = _pageNode.traversalDescendants
+        .where((node) => node is! FocusScopeNode && onScreen(node))
+        .toList();
+    if (nodes.contains(_leftFrom)) {
+      _leftFrom!.requestFocus();
+      return;
+    }
+    if (nodes.isEmpty) return;
+    // Level with the rail item first, then nearest to it.
+    double gap(FocusNode node) =>
+        (node.rect.center.dy - rail.center.dy).abs();
+    nodes.sort((a, b) {
+      final byLeft = a.rect.left.compareTo(b.rect.left);
+      // Cards in one column differ by a pixel or two once scaled.
+      if ((a.rect.left - b.rect.left).abs() > 24) return byLeft;
+      return gap(a).compareTo(gap(b));
+    });
+    nodes.first.requestFocus();
   }
 
   @override
@@ -121,23 +166,40 @@ class _AppShellState extends ConsumerState<AppShell> {
         );
 
     if (isTv(context)) {
-      return Scaffold(
-        body: Row(
-          children: [
-            _TvNavRail(
-              destinations: AppShell._destinations,
-              extras: AppShell._extras,
-              selectedIndex: index,
-              onSelected: go,
-              onExtraSelected: (i) => context.push(AppShell._extras[i].path),
-              focusNodes: _navFocusNodes,
-            ),
-            Expanded(
-              child: FocusTraversalGroup(
-                child: content(TraversalDirection.left),
+      // The sections replace each other rather than stacking, so without this
+      // Back on a remote would leave the app from any of them.
+      return PopScope(
+        canPop: index == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) go(0);
+        },
+        child: Scaffold(
+          body: Row(
+            children: [
+              Actions(
+                actions: <Type, Action<Intent>>{
+                  DirectionalFocusIntent: _RailAction(onRight: _enterPage),
+                },
+                child: _TvNavRail(
+                  destinations: AppShell._destinations,
+                  extras: AppShell._extras,
+                  selectedIndex: index,
+                  onSelected: go,
+                  onExtraSelected: (i) =>
+                      context.push(AppShell._extras[i].path),
+                  focusNodes: _navFocusNodes,
+                ),
               ),
-            ),
-          ],
+              Expanded(
+                child: Focus(
+                  focusNode: _pageNode,
+                  child: FocusTraversalGroup(
+                    child: content(TraversalDirection.left),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -336,8 +398,52 @@ class _DirectionalEscapeAction extends Action<DirectionalFocusIntent> {
   void invoke(DirectionalFocusIntent intent) {
     final node = primaryFocus;
     if (node == null || node.context == null) return;
-    if (node.focusInDirection(intent.direction)) return;
+    if (!_atRowEnd(node, intent.direction) &&
+        node.focusInDirection(intent.direction)) {
+      return;
+    }
     if (intent.direction == escapeDirection) onEscape();
+  }
+
+  /// Whether [node] is the last one that way in a sideways-scrolling row.
+  ///
+  /// Traversal doesn't stop there by itself: with nothing left beside it, it
+  /// picks a card scrolled off screen in another row.
+  static bool _atRowEnd(FocusNode node, TraversalDirection direction) {
+    final left = direction == TraversalDirection.left;
+    if (!left && direction != TraversalDirection.right) return false;
+    final row = Scrollable.maybeOf(node.context!, axis: Axis.horizontal);
+    // A tab view scrolls sideways too, but its pages are not rows of cards.
+    if (row == null || row.position is PageMetrics) return false;
+    final from = node.rect;
+    return !(node.nearestScope?.traversalDescendants ?? const []).any((other) =>
+        other != node &&
+        other.rect.top < from.bottom &&
+        other.rect.bottom > from.top &&
+        (left
+            ? other.rect.center.dx < from.center.dx
+            : other.rect.center.dx > from.center.dx));
+  }
+}
+
+/// The rail's arrows: up and down as usual, right into the page, and nothing
+/// to the left of it.
+class _RailAction extends Action<DirectionalFocusIntent> {
+  _RailAction({required this.onRight});
+
+  final VoidCallback onRight;
+
+  @override
+  void invoke(DirectionalFocusIntent intent) {
+    switch (intent.direction) {
+      case TraversalDirection.right:
+        onRight();
+      case TraversalDirection.left:
+        break;
+      case TraversalDirection.up:
+      case TraversalDirection.down:
+        primaryFocus?.focusInDirection(intent.direction);
+    }
   }
 }
 
@@ -385,7 +491,7 @@ class _TvNavRail extends StatelessWidget {
                 children: [
                   for (var i = 0; i < destinations.length; i++)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: _TvNavRailItem(
                         destination: destinations[i],
                         selected: i == selectedIndex,
@@ -395,12 +501,12 @@ class _TvNavRail extends StatelessWidget {
                       ),
                     ),
                   const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                     child: Divider(height: 1),
                   ),
                   for (var i = 0; i < extras.length; i++)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      padding: const EdgeInsets.symmetric(vertical: 3),
                       child: _TvNavRailItem(
                         destination: extras[i],
                         selected: false,
@@ -473,7 +579,7 @@ class _TvNavRailItemState extends State<_TvNavRailItem> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           width: 80,
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           // Solid while focused or current: from across a room an outline
           // is not a legible answer to "what will OK press?".
           decoration: BoxDecoration(
